@@ -142,7 +142,8 @@ describe('panel Administrator Sistem', () => {
     const owner = await signUp('Pemilik');
     await request(app).patch(`/api/members/${owner.id}`).set(auth(owner.token)).send({ role: 'superadmin' }).expect(422);
     await request(app).patch('/api/auth/me').set(auth(owner.token)).send({ name: 'X', role: 'superadmin' }).expect(200);
-    expect((await prisma.users.findUnique({ where: { id: BigInt(owner.id) } }))!.role).toBe('owner');
+    expect((await prisma.users.findUnique({ where: { id: BigInt(owner.id) } }))!.role).not.toBe('superadmin');
+    expect((await prisma.memberships.findFirst({ where: { user_id: BigInt(owner.id) } }))!.role).toBe('owner');
   });
 
   it('superadmin melihat statistik, workspace, dan pengguna tanpa hash kata sandi', async () => {
@@ -186,7 +187,11 @@ describe('panel Administrator Sistem', () => {
     const set = (id: string | number, role: unknown) => request(app).patch(`/api/system/users/${id}/role`).set(auth(s.token)).timeout(4000).send({ role });
 
     await set(v.id, 'admin').expect(200);
-    expect((await prisma.users.findUnique({ where: { id: BigInt(v.id) } }))!.role).toBe('admin');
+    expect((await prisma.memberships.findFirst({ where: { user_id: BigInt(v.id), workspace_id: BigInt(v.workspaceId) } }))!.role).toBe('admin');
+    await set(v.id, 'superadmin').expect(200);
+    expect((await prisma.users.findUnique({ where: { id: BigInt(v.id) } }))!.role).toBe('superadmin');
+    await set(v.id, 'member').expect(200);
+    expect((await prisma.users.findUnique({ where: { id: BigInt(v.id) } }))!.role).not.toBe('superadmin');
     for (const role of ['dewa', '', 123, null, { a: 1 }]) await set(v.id, role).expect(422);
     for (const bad of ['abc', '999999', '99999999999999999999999']) {
       const r = await set(bad, 'member');

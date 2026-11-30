@@ -4,11 +4,42 @@ const TOKEN_KEY = 'rampung_token';
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /** Kode galat dari server, mis. NO_WORKSPACE (bukan anggota workspace yang diminta). */
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
+
+/**
+ * Workspace yang sedang dibuka di tab ini; dikirim di setiap permintaan (header X-Workspace-Id),
+ * sehingga dua tab bisa membuka workspace berbeda tanpa tertukar. null = workspace bawaan akun.
+ */
+let activeWorkspace: number | null = null;
+const WS_KEY = 'rampung_workspace';
+export const getActiveWorkspace = () => activeWorkspace;
+// sessionStorage = milik tab ini (bertahan saat dimuat ulang); localStorage = pilihan terakhir untuk tab baru.
+export const setActiveWorkspace = (id: number | null) => {
+  activeWorkspace = id;
+  for (const store of [sessionStorage, localStorage]) {
+    try {
+      if (id) store.setItem(WS_KEY, String(id));
+      else store.removeItem(WS_KEY);
+    } catch { /* abaikan */ }
+  }
+};
+/** Workspace yang dibuka tab ini sebelum dimuat ulang; tab baru memakai pilihan terakhir di peramban ini. */
+export const storedWorkspace = (): number | null => {
+  for (const store of [sessionStorage, localStorage]) {
+    try { const v = Number(store.getItem(WS_KEY)); if (Number.isInteger(v) && v > 0) return v; } catch { /* abaikan */ }
+  }
+  return null;
+};
+const wsHeader = (): Record<string, string> => (activeWorkspace ? { 'X-Workspace-Id': String(activeWorkspace) } : {});
+/** Dipanggil saat server menyatakan pengguna bukan lagi anggota workspace yang dibuka. */
+const lostWorkspace = () => window.dispatchEvent(new CustomEvent('rampung:no-workspace'));
 
 export const getToken = () => {
   try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
@@ -22,7 +53,7 @@ async function call<T>(path: string, init: { method?: string; body?: unknown; au
   try {
     res = await fetch(BASE + path, {
       method: init.method ?? 'GET',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}`, ...wsHeader() } : {}) },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch {
@@ -32,7 +63,8 @@ async function call<T>(path: string, init: { method?: string; body?: unknown; au
   if (res.status === 429) throw new ApiError('Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.', 429);
   if (!res.ok) {
     const first = json?.errors ? (Object.values(json.errors)[0] as string[])[0] : undefined;
-    throw new ApiError(first ?? json?.message ?? `Permintaan gagal (${res.status}).`, res.status);
+    if (json?.code === 'NO_WORKSPACE') lostWorkspace();
+    throw new ApiError(first ?? json?.message ?? `Permintaan gagal (${res.status}).`, res.status, json?.code);
   }
   return json as T;
 }
@@ -42,12 +74,15 @@ async function callForm<T>(path: string, form: FormData, method = 'POST'): Promi
   const token = getToken();
   let res: Response;
   try {
-    res = await fetch(BASE + path, { method, headers: { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: form });
+    res = await fetch(BASE + path, { method, headers: { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}`, ...wsHeader() } : {}) }, body: form });
   } catch {
     throw new ApiError('Server tidak terjangkau. Pastikan backend berjalan.', 0);
   }
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(json?.message ?? `Permintaan gagal (${res.status}).`, res.status);
+  if (!res.ok) {
+    if (json?.code === 'NO_WORKSPACE') lostWorkspace();
+    throw new ApiError(json?.message ?? `Permintaan gagal (${res.status}).`, res.status, json?.code);
+  }
   return json as T;
 }
 
@@ -56,7 +91,7 @@ async function fetchBlob(path: string): Promise<Blob> {
   const token = getToken();
   let res: Response;
   try {
-    res = await fetch(BASE + path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    res = await fetch(BASE + path, { headers: token ? { Authorization: `Bearer ${token}`, ...wsHeader() } : {} });
   } catch {
     throw new ApiError('Server tidak terjangkau. Pastikan backend berjalan.', 0);
   }
@@ -87,6 +122,7 @@ export type Role = 'owner' | 'admin' | 'member' | 'superadmin' | 'client';
 export interface ApiUser { id: number; name: string; email: string; role: Role; workspace_id: number; workspace_name: string; is_superadmin?: boolean }
 export interface Change { c: string; id: string; data: unknown | null }
 export interface PullResult { empty: boolean; rev: number; role?: Role; collections: Record<string, unknown[]> }
+export interface ApiWorkspace { id: number; name: string; role: Role; plan: string; members: number; current: boolean; isDefault: boolean }
 export interface ApiMember { id: number; name: string; email: string; role: Role }
 export interface ApiInvite { id: number; email: string; role: Role; token: string; created_at: string }
 export interface ApiToken { id: number; name: string; created_at: string; last_used_at: string | null }
@@ -240,7 +276,12 @@ export const api = {
   invites: () => call<{ invites: ApiInvite[] }>('/invites'),
   invite: (email: string, role: 'admin' | 'member') => call<{ token: string; email: string; role: Role; emailed: boolean }>('/invites', { method: 'POST', body: { email, role } }),
   revokeInvite: (id: number) => call<{ ok: boolean }>(`/invites/${id}`, { method: 'DELETE' }),
-  inviteInfo: (token: string) => call<{ email: string; role: Role; workspace_name: string }>(`/invites/${encodeURIComponent(token)}`, { auth: false }),
+  inviteInfo: (token: string) => call<{ email: string; role: Role; workspace_name: string; has_account: boolean }>(`/invites/${encodeURIComponent(token)}`, { auth: false }),
+  acceptInvite: (token: string) => call<{ workspace_id: number; user: ApiUser }>('/invites/accept', { method: 'POST', body: { token } }),
+  workspaces: () => call<{ workspaces: ApiWorkspace[] }>('/workspaces'),
+  createWorkspace: (name: string) => call<{ workspace: { id: number; name: string } }>('/workspaces', { method: 'POST', body: { name } }),
+  setDefaultWorkspace: (id: number) => call<{ ok: boolean }>(`/workspaces/${id}/default`, { method: 'POST' }),
+  leaveWorkspace: (id: number) => call<{ ok: boolean; defaultWorkspaceId: number | null }>(`/workspaces/${id}/leave`, { method: 'POST' }),
 
   tokens: () => call<{ tokens: ApiToken[] }>('/tokens'),
   createToken: (name: string) => call<{ token: string }>('/tokens', { method: 'POST', body: { name } }),

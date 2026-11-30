@@ -28,6 +28,7 @@ export async function resetDb() {
   await prisma.uploads.deleteMany();
   await prisma.invites.deleteMany();
   await prisma.password_reset_tokens.deleteMany();
+  await prisma.memberships.deleteMany();
   await prisma.users.deleteMany();
   await prisma.workspaces.deleteMany();
 }

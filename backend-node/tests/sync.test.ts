@@ -164,8 +164,10 @@ describe('sinkronisasi: hak akses per peran', () => {
     const original = { id: 'p1', name: 'Asli', status: 'active' };
     await push(owner.token, [{ c: 'projects', id: 'p1', data: original }]).expect(200);
     await push(outsider.token, [{ c: 'projects', id: 'p1', data: null }]);
-    await prisma.users.update({ where: { id: BigInt(member.me.slice(1)) }, data: { role: 'admin' } });
-    await prisma.users.update({ where: { id: BigInt(member.me.slice(1)) }, data: { role: 'member' } });
+    const m = { where: { workspace_id_user_id: { workspace_id: BigInt(owner.workspaceId), user_id: BigInt(member.me.slice(1)) } } };
+    await prisma.memberships.update({ ...m, data: { role: 'admin' } });
+    await push(member.token, [{ c: 'spaces', id: 's-admin', data: { id: 's-admin', name: 'S' } }, { c: 'spaces', id: 's-admin', data: null }]).expect(200);
+    await prisma.memberships.update({ ...m, data: { role: 'member' } });
     await push(member.token, [{ c: 'projects', id: 'p1', data: null }]).expect(403); // peran selalu dibaca dari database
     expect((await pull(owner.token)).body.collections.projects).toEqual([original]);
   });

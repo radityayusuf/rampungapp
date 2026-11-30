@@ -8,7 +8,8 @@ import { go, href } from '../store/router';
 import type { ProjectView, Route } from '../types';
 import { Avatar, Logo } from './ui';
 import { NotificationPanel } from './NotificationPanel';
-import { fmtClock, fmtDate, projectPrefix } from '../lib/format';
+import { WorkspaceSwitcher } from './WorkspaceSwitcher';
+import { fmtClock, projectPrefix } from '../lib/format';
 
 /** Tampilan proyek di sidebar (sama dengan rute #/proyek/:id/:tampilan). */
 export const PROJECT_VIEWS: { key: ProjectView; label: string; icon: React.ReactNode }[] = [
@@ -62,7 +63,6 @@ const Sidebar: React.FC<{ route: Route; close: () => void }> = ({ route, close }
   const projectId = route.page === 'proyek' ? route.projectId : route.page === 'tugas' ? tasks.find((t) => t.id === route.taskId)?.projectId : undefined;
   const project = projects.find((p) => p.id === projectId);
   const view: ProjectView | undefined = route.page === 'proyek' ? route.view : undefined;
-  const planLabel = workspace.plan.charAt(0).toUpperCase() + workspace.plan.slice(1);
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-3">
@@ -131,10 +131,7 @@ const Sidebar: React.FC<{ route: Route; close: () => void }> = ({ route, close }
       )}
 
       <div className="mt-auto flex flex-col gap-2 border-t border-line-soft pt-3">
-        <button type="button" onClick={() => { setModal('pricing'); close(); }} className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-line bg-white px-3 py-2 text-left shadow-[0_1px_2px_rgba(16,24,40,.04)] hover:border-line-strong">
-          <span className="min-w-0"><span className="block truncate text-[13px] font-bold">{workspace.name}</span><span className="block text-xs text-arang-muted">Paket {planLabel}{workspace.planUntil ? ` · s.d. ${fmtDate(workspace.planUntil.slice(0, 10))}` : ''}</span></span>
-          <ChevronDown size={15} className="text-arang-muted" />
-        </button>
+        <WorkspaceSwitcher onDone={close} />
         <SyncBadge />
       </div>
     </div>

@@ -10,6 +10,7 @@ const lazyPage = <K extends string>(load: () => Promise<Record<K, React.Componen
 
 const Landing = lazyPage(() => import('./pages/Landing'), 'Landing');
 const Login = lazyPage(() => import('./pages/Login'), 'Login');
+const JoinPage = lazyPage(() => import('./pages/JoinPage'), 'JoinPage');
 const DashboardPage = lazyPage(() => import('./pages/CorePages'), 'DashboardPage');
 const HomePage = lazyPage(() => import('./pages/CorePages'), 'HomePage');
 const InboxPage = lazyPage(() => import('./pages/CorePages'), 'InboxPage');
@@ -57,7 +58,7 @@ export const App: React.FC = () => {
     if (booting) return;
     if (!loggedIn && !isPublic) go(href.masuk);
     // Superadmin mendarat di panelnya sendiri; pengguna biasa di workspace.
-    if (loggedIn && (route.page === 'login' || route.page === 'gabung')) go(isSuper ? href.admin() : href.beranda);
+    if (loggedIn && route.page === 'login') go(isSuper ? href.admin() : href.beranda);
   }, [loggedIn, booting, isPublic, route.page, isSuper]);
 
   useEffect(() => {
@@ -77,7 +78,7 @@ export const App: React.FC = () => {
     case 'notfound': return <NotFound />;
     case 'landing': return <Suspense fallback={<Loading />}><Landing /><Toasts /></Suspense>;
     case 'login': return <Suspense fallback={<Loading />}><Login mode={route.mode} /><Toasts /></Suspense>;
-    case 'gabung': return <Suspense fallback={<Loading />}><Login mode="daftar" invite={route.token} /><Toasts /></Suspense>;
+    case 'gabung': return <Suspense fallback={<Loading />}>{loggedIn ? <JoinPage token={route.token} /> : <Login mode="daftar" invite={route.token} />}<Toasts /></Suspense>;
     case 'portal': return <Suspense fallback={<Loading />}><PortalPage token={route.token} /></Suspense>;
     case 'lupa': return <Suspense fallback={<Loading />}><ForgotPage /></Suspense>;
     case 'reset': return <Suspense fallback={<Loading />}><ResetPage token={route.token} email={route.email} /><Toasts /></Suspense>;

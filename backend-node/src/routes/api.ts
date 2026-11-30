@@ -8,6 +8,7 @@ import * as teamCtrl from '../controllers/team';
 import * as portalCtrl from '../controllers/portal';
 import * as uploadsCtrl from '../controllers/uploads';
 import * as avatarCtrl from '../controllers/avatar';
+import * as wsCtrl from '../controllers/workspaces';
 import * as integrationsCtrl from '../controllers/integrations';
 import * as systemCtrl from '../controllers/system';
 import * as billingCtrl from '../controllers/billing';
@@ -90,6 +91,13 @@ apiRouter.delete('/members/:id', wrap(teamCtrl.removeMember));
 apiRouter.get('/invites', wrap(teamCtrl.invites));
 apiRouter.post('/invites', wrap(teamCtrl.invite));
 apiRouter.delete('/invites/:id', wrap(teamCtrl.revokeInvite));
+apiRouter.post('/invites/accept', userLimiter(20), wrap(teamCtrl.acceptInvite));
+
+// Workspace (satu akun, banyak workspace)
+apiRouter.get('/workspaces', wrap(wsCtrl.listWorkspaces));
+apiRouter.post('/workspaces', userLimiter(20), wrap(wsCtrl.createWorkspaceCtrl));
+apiRouter.post('/workspaces/:id/default', wrap(wsCtrl.setDefaultWorkspace));
+apiRouter.post('/workspaces/:id/leave', userLimiter(20), wrap(wsCtrl.leaveWorkspaceCtrl));
 
 // Token API Pribadi
 apiRouter.get('/tokens', wrap(teamCtrl.tokens));

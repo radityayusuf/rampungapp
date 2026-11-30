@@ -8,6 +8,7 @@ import { emailLayout, escapeHtml, sendMail } from '../mail';
 import { isStr, parseEmail, parseName } from '../validation';
 import { isSuperadminUser } from '../superadmin';
 import { memberLimitError } from '../services/workspacePlan';
+import { addMember, createWorkspace, defaultMembership, effectiveRole } from '../services/memberships';
 
 export const RESET_MINUTES = 60;
 
@@ -53,20 +54,32 @@ async function issueToken(userId: bigint | number) {
   return plain;
 }
 
-async function presentUser(user: any) {
-  let wsName = '';
-  if (user.workspace_id) {
-    const ws = await prisma.workspaces.findUnique({ where: { id: BigInt(user.workspace_id) } });
-    if (ws) wsName = ws.name;
+/**
+ * Data akun untuk klien. workspace_id/role = workspace aktif: dari permintaan terotentikasi (req.user, sudah
+ * memuat platform_role), atau workspace bawaan akun untuk respons masuk/daftar.
+ */
+export async function presentUser(user: any) {
+  let wsId: bigint | null = null;
+  let role = 'member';
+  if (user.platform_role !== undefined) {
+    wsId = user.workspace_id ? BigInt(user.workspace_id) : null;
+    role = user.role;
+  } else {
+    const m = await defaultMembership(user);
+    if (m) {
+      wsId = m.workspace_id;
+      role = effectiveRole(user, m.role);
+    }
   }
+  const ws = wsId ? await prisma.workspaces.findUnique({ where: { id: wsId } }) : null;
   return {
     id: Number(user.id),
     name: user.name,
     email: user.email,
-    role: user.role,
-    workspace_id: user.workspace_id ? Number(user.workspace_id) : null,
-    workspace_name: wsName,
-    is_superadmin: isSuperadminUser(user),
+    role,
+    workspace_id: wsId ? Number(wsId) : null,
+    workspace_name: ws?.name ?? '',
+    is_superadmin: isSuperadminUser({ ...user, platform_role: user.platform_role ?? user.role }),
   };
 }
 
@@ -133,9 +146,10 @@ export async function register(req: AuthRequest, res: Response): Promise<void> {
           email: email.toLowerCase(),
           password: hashedPassword,
           workspace_id: invite.workspace_id,
-          role: invite.role,
+          role: 'member',
         },
       });
+      await addMember(tx, invite.workspace_id, newUser.id, invite.role as 'admin' | 'member');
       await tx.invites.update({
         where: { id: invite.id },
         data: { accepted_at: new Date() },
@@ -143,28 +157,16 @@ export async function register(req: AuthRequest, res: Response): Promise<void> {
       return newUser;
     }
 
-    const ws = await tx.workspaces.create({
-      data: {
-        name: `Workspace ${name.trim()}`,
-      },
-    });
-
     const newUser = await tx.users.create({
       data: {
         name: name.trim(),
         email: email.toLowerCase(),
         password: hashedPassword,
-        workspace_id: ws.id,
-        role: 'owner',
+        role: 'member',
       },
     });
-
-    await tx.workspaces.update({
-      where: { id: ws.id },
-      data: { owner_id: newUser.id },
-    });
-
-    return newUser;
+    await createWorkspace(tx, newUser.id, `Workspace ${name.trim()}`);
+    return tx.users.findUniqueOrThrow({ where: { id: newUser.id } });
   }).catch((e: { code?: string }) => {
     // Dua pendaftaran serentak dengan email sama: yang kalah kena batasan unik di database.
     if (e?.code === 'P2002') return null;
@@ -255,18 +257,18 @@ export async function googleAuth(req: AuthRequest, res: Response): Promise<void>
     user = await prisma.$transaction(async (tx) => {
       if (invite) {
         const newUser = await tx.users.create({
-          data: { name: cleanName, email: cleanEmail, password: randomPassword, workspace_id: invite.workspace_id, role: invite.role, email_verified_at: new Date() },
+          data: { name: cleanName, email: cleanEmail, password: randomPassword, workspace_id: invite.workspace_id, role: 'member', email_verified_at: new Date() },
         });
+        await addMember(tx, invite.workspace_id, newUser.id, invite.role as 'admin' | 'member');
         await tx.invites.update({ where: { id: invite.id }, data: { accepted_at: new Date() } });
         return newUser;
       }
 
-      const ws = await tx.workspaces.create({ data: { name: `Workspace ${cleanName}` } });
       const newUser = await tx.users.create({
-        data: { name: cleanName, email: cleanEmail, password: randomPassword, workspace_id: ws.id, role: 'owner', email_verified_at: new Date() },
+        data: { name: cleanName, email: cleanEmail, password: randomPassword, role: 'member', email_verified_at: new Date() },
       });
-      await tx.workspaces.update({ where: { id: ws.id }, data: { owner_id: newUser.id } });
-      return newUser;
+      await createWorkspace(tx, newUser.id, `Workspace ${cleanName}`);
+      return tx.users.findUniqueOrThrow({ where: { id: newUser.id } });
     });
   } else if (!user.email_verified_at) {
     // Akun dibuat lewat email+sandi tanpa verifikasi, lalu pemilik email asli masuk lewat Google.

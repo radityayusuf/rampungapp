@@ -19,15 +19,17 @@ declare global {
 }
 
 export const Login: React.FC<{ mode: 'masuk' | 'daftar'; invite?: string }> = ({ mode, invite }) => {
-  const { loginServer, registerServer, loginGoogle, notify } = useApp();
+  const { loginServer, registerServer, loginGoogle, acceptInvite, notify } = useApp();
   const catalog = usePlanCatalog();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [pw, setPw] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const signup = mode === 'daftar' || !!invite;
-  const [inv, setInv] = useState<{ email: string; workspace_name: string } | null>(null);
+  const [inv, setInv] = useState<{ email: string; workspace_name: string; has_account: boolean } | null>(null);
+  // Undangan untuk email yang sudah punya akun: cukup masuk, lalu undangan diterima otomatis.
+  const signup = invite ? !inv?.has_account : mode === 'daftar';
+  const joinExisting = !!invite && !!inv?.has_account;
 
   // Google OAuth 2.0 Client ID state
   const DEFAULT_GOOGLE_CLIENT_ID = '995698868481-o9re5ai2jm1ccnnamri95c3s68hdctmh.apps.googleusercontent.com';
@@ -80,6 +82,11 @@ export const Login: React.FC<{ mode: 'masuk' | 'daftar'; invite?: string }> = ({
             setErr('');
             try {
               const u = await loginGoogle({ credential: res.credential, invite });
+              if (invite) {
+                await acceptInvite(invite);
+                go(href.beranda);
+                return;
+              }
               notify('Berhasil masuk dengan akun Google!', undefined, 'success');
               go(u.is_superadmin ? href.admin() : href.beranda);
             } catch (ex) {
@@ -112,7 +119,7 @@ export const Login: React.FC<{ mode: 'masuk' | 'daftar'; invite?: string }> = ({
     } catch (e) {
       console.error('Inisialisasi Google GIS gagal:', e);
     }
-  }, [clientId, gisLoaded, signup, invite, loginGoogle, notify]);
+  }, [clientId, gisLoaded, signup, invite, loginGoogle, acceptInvite, notify]);
 
   const handleManualGoogleClick = () => {
     if (!clientId.trim()) {
@@ -147,8 +154,13 @@ export const Login: React.FC<{ mode: 'masuk' | 'daftar'; invite?: string }> = ({
     setBusy(true);
     try {
       const u = signup ? await registerServer(name.trim(), email, pw, invite) : await loginServer(email, pw);
+      if (joinExisting) {
+        await acceptInvite(invite!);
+        go(href.beranda);
+        return;
+      }
       // Superadmin langsung ke panelnya; pengguna lain ke workspace.
-      go(u.is_superadmin ? href.admin() : href.beranda);
+      go(u.is_superadmin && !invite ? href.admin() : href.beranda);
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : 'Terjadi kesalahan.');
     } finally {
@@ -222,7 +234,7 @@ export const Login: React.FC<{ mode: 'masuk' | 'daftar'; invite?: string }> = ({
                 {invite ? (inv ? `Gabung ke ${inv.workspace_name}` : 'Gabung ke tim') : signup ? 'Buat akun Rampung' : 'Selamat datang kembali'}
               </h2>
               {invite ? (
-                <span className="text-[15px] text-arang-muted">Anda diundang bergabung. Pilih Google atau buat kata sandi.</span>
+                <span className="text-[15px] text-arang-muted">{joinExisting ? 'Email ini sudah punya akun Rampung. Masuk untuk bergabung; workspace Anda yang lain tetap ada.' : 'Anda diundang bergabung. Pilih Google atau buat kata sandi.'}</span>
               ) : (
                 <span className="text-[15px] text-arang-muted">
                   {signup ? `Gratis untuk tim sampai ${limitText(planOf(catalog, 'gratis')?.limits.members ?? null)} orang. Sudah punya akun?` : 'Masuk untuk melanjutkan pekerjaan tim. Belum punya akun?'}{' '}
@@ -280,7 +292,7 @@ export const Login: React.FC<{ mode: 'masuk' | 'daftar'; invite?: string }> = ({
               </div>
               {err && <span role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-[13.5px] font-semibold text-danger">{err}</span>}
               <button type="submit" disabled={busy || (!!invite && !inv)} className="btn btn-primary mt-1 h-11 w-full text-[15px]">
-                {busy ? 'Memproses…' : invite ? 'Gabung ke tim' : signup ? 'Buat akun' : 'Masuk'}
+                {busy ? 'Memproses…' : joinExisting ? 'Masuk & gabung' : invite ? 'Gabung ke tim' : signup ? 'Buat akun' : 'Masuk'}
               </button>
             </form>
 

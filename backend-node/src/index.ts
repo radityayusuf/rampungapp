@@ -5,6 +5,7 @@ import { createApp, getAllowedOrigins } from './app';
 import { initSocket } from './socket';
 import { loadPlanConfig } from './services/planConfig';
 import { startDueReminders } from './services/dueReminders';
+import { backfillMemberships } from './services/memberships';
 
 const port = parseInt(process.env.PORT || '8000', 10);
 const app = createApp();
@@ -19,7 +20,11 @@ initSocket(server, getAllowedOrigins());
 startDueReminders();
 
 // Konfigurasi paket (harga & batas) dimuat dari database sebelum menerima permintaan.
-loadPlanConfig()
+// Data lama (sebelum satu akun bisa banyak workspace) dipindahkan ke tabel keanggotaan. Aman diulang.
+backfillMemberships()
+  .then((n) => { if (n) console.log(`👥 ${n} keanggotaan workspace dibuat dari data lama.`); })
+  .catch((e) => console.error('Gagal memindahkan keanggotaan lama:', e))
+  .then(() => loadPlanConfig())
   .catch((e) => console.error('Gagal memuat konfigurasi paket, memakai bawaan:', e))
   .finally(() => server.listen(port, () => {
   console.log(`🚀 Rampung Node.js Backend berjalan di http://localhost:${port}`);

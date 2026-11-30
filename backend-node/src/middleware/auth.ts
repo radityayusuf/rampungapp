@@ -2,6 +2,8 @@ import { Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { prisma } from '../db';
 import { AuthRequest } from '../types';
+import { parseId } from '../validation';
+import { defaultMembership, effectiveRole, membershipOf } from '../services/memberships';
 
 export const IDLE_DAYS = 30;
 
@@ -47,9 +49,27 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
       where: { id: row.user_id },
     });
 
-    if (!user || !user.workspace_id) {
+    if (!user) {
       res.status(401).json({ message: 'Sesi tidak valid. Silakan masuk lagi.' });
       return;
+    }
+
+    // Workspace dipilih per permintaan (tiap tab bisa membuka workspace berbeda); tanpa header = workspace bawaan.
+    const header = req.headers['x-workspace-id'];
+    let member;
+    if (header !== undefined) {
+      const wsId = parseId(Array.isArray(header) ? header[0] : header);
+      member = wsId === null ? null : await membershipOf(prisma, wsId, user.id);
+      if (!member) {
+        res.status(403).json({ code: 'NO_WORKSPACE', message: 'Anda bukan anggota workspace ini lagi.' });
+        return;
+      }
+    } else {
+      member = await defaultMembership(user);
+      if (!member) {
+        res.status(403).json({ code: 'NO_WORKSPACE', message: 'Akun ini belum tergabung di workspace mana pun.' });
+        return;
+      }
     }
 
     // Throttle last_used_at update to every 5 minutes
@@ -61,11 +81,14 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
     }
 
     const workspace = await prisma.workspaces.findUnique({
-      where: { id: user.workspace_id },
+      where: { id: member.workspace_id },
     });
 
     req.user = {
       ...user,
+      workspace_id: member.workspace_id,
+      role: effectiveRole(user, member.role),
+      platform_role: user.role,
       workspace,
     };
     req.tokenHash = hash;

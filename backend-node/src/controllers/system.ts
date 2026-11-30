@@ -55,23 +55,26 @@ export async function getSystemWorkspaces(req: AuthRequest, res: Response): Prom
     return;
   }
 
-  const [workspaces, users, records] = await Promise.all([
+  const [workspaces, users, members, records] = await Promise.all([
     prisma.workspaces.findMany({ orderBy: { id: 'desc' } }),
-    prisma.users.findMany({ select: { id: true, workspace_id: true, name: true, email: true, role: true } }),
+    prisma.users.findMany({ select: { id: true, name: true, email: true } }),
+    prisma.memberships.findMany({ select: { workspace_id: true, user_id: true, role: true } }),
     prisma.records.groupBy({ by: ['workspace_id'], _count: { id: true } }),
   ]);
 
   const recordMap = new Map(records.map((r) => [Number(r.workspace_id), r._count.id]));
+  const userMap = new Map(users.map((u) => [u.id, u]));
 
   const result = workspaces.map((w) => {
-    const wsUsers = users.filter((u) => Number(u.workspace_id) === Number(w.id));
-    const owner = wsUsers.find((u) => u.role === 'owner' || u.role === 'superadmin') || wsUsers[0];
+    const wsMembers = members.filter((m) => m.workspace_id === w.id);
+    const ownerM = wsMembers.find((m) => m.role === 'owner') ?? wsMembers[0];
+    const owner = ownerM ? userMap.get(ownerM.user_id) : undefined;
     return {
       id: Number(w.id),
       name: w.name,
       ownerName: owner?.name || 'Tanpa Pemilik',
       ownerEmail: owner?.email || '-',
-      memberCount: wsUsers.length,
+      memberCount: wsMembers.length,
       recordCount: recordMap.get(Number(w.id)) || 0,
       plan: effectivePlan(w),
       planUntil: w.plan_until,
@@ -88,22 +91,29 @@ export async function getSystemUsers(req: AuthRequest, res: Response): Promise<v
     return;
   }
 
-  const [users, workspaces] = await Promise.all([
+  const [users, workspaces, members] = await Promise.all([
     prisma.users.findMany({ orderBy: { id: 'desc' } }),
     prisma.workspaces.findMany(),
+    prisma.memberships.findMany({ select: { workspace_id: true, user_id: true, role: true } }),
   ]);
 
   const wsMap = new Map(workspaces.map((w) => [Number(w.id), w.name]));
 
-  const result = users.map((u) => ({
-    id: Number(u.id),
-    name: u.name,
-    email: u.email,
-    role: u.role,
-    workspaceId: Number(u.workspace_id),
-    workspaceName: wsMap.get(Number(u.workspace_id)) || 'Workspace ' + u.workspace_id,
-    createdAt: u.created_at,
-  }));
+  // Peran yang ditampilkan: superadmin (platform), selain itu peran di workspace bawaannya.
+  const result = users.map((u) => {
+    const mine = members.filter((m) => m.user_id === u.id);
+    const home = mine.find((m) => m.workspace_id === u.workspace_id) ?? mine[0];
+    const others = mine.length - (home ? 1 : 0);
+    return {
+      id: Number(u.id),
+      name: u.name,
+      email: u.email,
+      role: u.role === 'superadmin' ? 'superadmin' : home?.role ?? 'member',
+      workspaceId: home ? Number(home.workspace_id) : 0,
+      workspaceName: (home ? wsMap.get(Number(home.workspace_id)) ?? 'Workspace ' + home.workspace_id : '(tanpa workspace)') + (others > 0 ? ` (+${others} lainnya)` : ''),
+      createdAt: u.created_at,
+    };
+  });
 
   res.json({ users: result });
 }
@@ -131,6 +141,7 @@ export async function deleteSystemUser(req: AuthRequest, res: Response): Promise
   }
 
   await prisma.api_tokens.deleteMany({ where: { user_id: target } });
+  await prisma.memberships.deleteMany({ where: { user_id: target } });
   await prisma.users.delete({ where: { id: target } });
 
   res.json({ message: 'Pengguna berhasil dihapus dari sistem.' });
@@ -154,7 +165,11 @@ export async function updateSystemUserRole(req: AuthRequest, res: Response): Pro
     return;
   }
 
-  const updated = await prisma.users.update({ where: { id: target }, data: { role } });
+  // superadmin = peran platform. Peran lain berlaku di workspace bawaan pengguna (dan mencabut superadmin).
+  const updated = await prisma.users.update({ where: { id: target }, data: { role: role === 'superadmin' ? 'superadmin' : 'member' } });
+  if (role !== 'superadmin' && updated.workspace_id) {
+    await prisma.memberships.updateMany({ where: { workspace_id: updated.workspace_id, user_id: target }, data: { role } });
+  }
   if (updated.workspace_id) await bumpRev(updated.workspace_id);
 
   res.json({ message: 'Role pengguna berhasil diperbarui.', role });

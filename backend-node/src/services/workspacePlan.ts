@@ -27,7 +27,7 @@ export function stampWorkspaceRecord(data: Record<string, unknown>, p: { plan: P
 }
 
 export async function memberCount(wsId: bigint) {
-  return prisma.users.count({ where: { workspace_id: wsId } });
+  return prisma.memberships.count({ where: { workspace_id: wsId } });
 }
 
 /** null bila boleh; pesan galat bila batas anggota paket terlampaui oleh `adding` orang lagi. */

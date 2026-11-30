@@ -6,6 +6,8 @@ import { AuthRequest } from '../types';
 import { parseEmail, parseId } from '../validation';
 import { bumpRev } from '../services/rev';
 import { memberLimitError } from '../services/workspacePlan';
+import { addMember, effectiveRole, leaveWorkspace, membershipOf } from '../services/memberships';
+import { presentUser } from './auth';
 
 function isAdmin(user: any): boolean {
   return user.role === 'owner' || user.role === 'admin' || user.role === 'superadmin';
@@ -28,24 +30,18 @@ export async function members(req: AuthRequest, res: Response): Promise<void> {
     return;
   }
 
-  const rows = await prisma.users.findMany({
-    where: { workspace_id: BigInt(wsId) },
-    orderBy: { id: 'asc' },
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      role: true,
-    },
+  const rows = await prisma.memberships.findMany({ where: { workspace_id: BigInt(wsId) }, orderBy: { id: 'asc' } });
+  const users = await prisma.users.findMany({
+    where: { id: { in: rows.map((r) => r.user_id) } },
+    select: { id: true, name: true, email: true, role: true, email_verified_at: true },
   });
+  const byId = new Map(users.map((u) => [u.id, u]));
 
   res.json({
-    members: rows.map((r) => ({
-      id: Number(r.id),
-      name: r.name,
-      email: r.email,
-      role: r.role,
-    })),
+    members: rows.filter((r) => byId.has(r.user_id)).map((r) => {
+      const u = byId.get(r.user_id)!;
+      return { id: Number(u.id), name: u.name, email: u.email, role: effectiveRole(u, r.role) };
+    }),
   });
 }
 
@@ -68,10 +64,7 @@ export async function updateMember(req: AuthRequest, res: Response): Promise<voi
     return;
   }
 
-  const member = await prisma.users.findFirst({
-    where: { id: targetId, workspace_id: user.workspace_id },
-  });
-
+  const member = await membershipOf(prisma, BigInt(user.workspace_id!), targetId);
   if (!member) {
     res.status(404).json({ message: 'Anggota tidak ditemukan.' });
     return;
@@ -82,16 +75,18 @@ export async function updateMember(req: AuthRequest, res: Response): Promise<voi
     return;
   }
 
-  await prisma.users.update({
-    where: { id: targetId },
-    data: { role },
-  });
+  await prisma.memberships.update({ where: { id: member.id }, data: { role } });
   // Hak lihat data ikut berubah: layar anggota yang sedang terbuka harus menarik ulang.
-  if (user.workspace_id) await bumpRev(user.workspace_id);
+  await bumpRev(member.workspace_id);
 
   res.json({ ok: true });
 }
 
+/**
+ * Mengeluarkan anggota dari workspace ini saja. Akunnya tetap ada beserta workspace lain yang ia ikuti;
+ * bila ini satu-satunya workspace, ia mendapat workspace pribadi yang bersih. Akses ke workspace ini langsung
+ * tertutup (permintaan berikutnya ke workspace ini ditolak 403).
+ */
 export async function removeMember(req: AuthRequest, res: Response): Promise<void> {
   const user = req.user;
   if (!user || !isAdmin(user)) {
@@ -104,43 +99,20 @@ export async function removeMember(req: AuthRequest, res: Response): Promise<voi
     res.status(404).json({ message: 'Anggota tidak ditemukan.' });
     return;
   }
-  const member = await prisma.users.findFirst({
-    where: { id: targetId, workspace_id: user.workspace_id },
-  });
-
+  const wsId = BigInt(user.workspace_id!);
+  const member = await membershipOf(prisma, wsId, targetId);
   if (!member) {
     res.status(404).json({ message: 'Anggota tidak ditemukan.' });
     return;
   }
 
-  if (member.role === 'owner' || member.id === user.id) {
+  if (member.role === 'owner' || member.user_id === user.id) {
     res.status(422).json({ message: 'Pemilik atau diri sendiri tidak bisa dikeluarkan.' });
     return;
   }
 
-  await prisma.$transaction(async (tx) => {
-    // Revoke sessions
-    await tx.api_tokens.deleteMany({
-      where: { user_id: member.id },
-    });
-
-    // Create a new separate workspace for the removed user
-    const newWs = await tx.workspaces.create({
-      data: {
-        name: `Workspace ${member.name}`,
-        owner_id: member.id,
-      },
-    });
-
-    await tx.users.update({
-      where: { id: member.id },
-      data: {
-        workspace_id: newWs.id,
-        role: 'owner',
-      },
-    });
-  });
-
+  await leaveWorkspace(member.user_id, wsId);
+  await bumpRev(wsId);
   res.json({ ok: true });
 }
 
@@ -203,15 +175,16 @@ export async function invite(req: AuthRequest, res: Response): Promise<void> {
     return;
   }
 
+  const wsId = user.workspace_id!;
+  // Akun yang sudah ada boleh diundang (bergabung tanpa kehilangan workspace lainnya), kecuali sudah anggota di sini.
   const existingUser = await prisma.users.findUnique({
     where: { email: email.toLowerCase() },
   });
-  if (existingUser) {
-    res.status(422).json({ message: 'Email ini sudah punya akun Rampung.' });
+  if (existingUser && (await membershipOf(prisma, wsId, existingUser.id))) {
+    res.status(422).json({ message: 'Orang ini sudah menjadi anggota workspace ini.' });
     return;
   }
 
-  const wsId = user.workspace_id;
   await prisma.invites.deleteMany({
     where: {
       workspace_id: wsId,
@@ -240,14 +213,16 @@ export async function invite(req: AuthRequest, res: Response): Promise<void> {
   const emailed = await sendMail(
     to,
     `${user.name} mengundang Anda ke ${wsName} di Rampung`,
-    `Halo,\n\n${user.name} mengundang Anda bergabung ke workspace "${wsName}" di Rampung sebagai ${roleLabel}.\n\nBuat akun lewat tautan berikut (khusus untuk ${to}):\n${link}\n\nSalam,\nTim Rampung`,
+    `Halo,\n\n${user.name} mengundang Anda bergabung ke workspace "${wsName}" di Rampung sebagai ${roleLabel}.\n\n${existingUser ? 'Masuk dengan akun Rampung Anda lalu terima undangan' : 'Buat akun'} lewat tautan berikut (khusus untuk ${to}):\n${link}\n\nSalam,\nTim Rampung`,
     emailLayout({
       preheader: `${escapeHtml(user.name)} mengundang Anda ke ${escapeHtml(wsName)}.`,
       title: `Anda diundang ke ${escapeHtml(wsName)}`,
       bodyHtml: `<p style="margin:0 0 12px;"><b>${escapeHtml(user.name)}</b> mengundang Anda bergabung ke workspace <b>${escapeHtml(wsName)}</b> di Rampung sebagai <b>${roleLabel}</b>.</p><p style="margin:0;">Rampung membantu tim merencanakan proyek, membagi tugas, dan memantau progres sampai rampung.</p>`,
       buttonText: 'Gabung ke tim',
       buttonUrl: link,
-      footnote: `Undangan ini khusus untuk <b>${escapeHtml(to)}</b> — daftar dengan email yang sama. Jika Anda tidak mengenal pengirimnya, abaikan saja email ini.`,
+      footnote: existingUser
+        ? `Undangan ini khusus untuk <b>${escapeHtml(to)}</b>. Masuk dengan akun Rampung Anda yang memakai email ini; workspace Anda yang lain tetap ada. Jika Anda tidak mengenal pengirimnya, abaikan saja email ini.`
+        : `Undangan ini khusus untuk <b>${escapeHtml(to)}</b> — daftar dengan email yang sama. Jika Anda tidak mengenal pengirimnya, abaikan saja email ini.`,
     }),
   );
   if (!emailed) console.log(`[INVITE] SMTP belum dikonfigurasi/gagal. Tautan untuk ${email}: ${link}`);
@@ -297,11 +272,54 @@ export async function showInvite(req: AuthRequest, res: Response): Promise<void>
     where: { id: inv.workspace_id },
   });
 
+  const account = await prisma.users.findUnique({ where: { email: inv.email.toLowerCase() }, select: { id: true } });
   res.json({
     email: inv.email,
     role: inv.role,
     workspace_name: ws?.name || 'Workspace',
+    // Pemegang tautan adalah orang yang diundang: menentukan apakah ia perlu masuk atau mendaftar.
+    has_account: !!account,
   });
+}
+
+/** Akun yang sudah ada menerima undangan: menjadi anggota workspace tersebut, workspace lainnya tetap. */
+export async function acceptInvite(req: AuthRequest, res: Response): Promise<void> {
+  const user = req.user!;
+  const token = req.body?.token;
+  if (typeof token !== 'string' || !token || token.length > 64) {
+    res.status(422).json({ message: 'Undangan tidak valid atau sudah dipakai.' });
+    return;
+  }
+  const inv = await prisma.invites.findUnique({ where: { token } });
+  if (!inv) {
+    res.status(422).json({ message: 'Undangan tidak valid atau sudah dipakai.' });
+    return;
+  }
+  if (inv.email.toLowerCase() !== user.email.toLowerCase()) {
+    res.status(403).json({ message: `Undangan ini untuk ${inv.email}. Anda masuk sebagai ${user.email}.` });
+    return;
+  }
+  const already = await membershipOf(prisma, inv.workspace_id, user.id);
+  if (inv.accepted_at && !already) {
+    res.status(422).json({ message: 'Undangan tidak valid atau sudah dipakai.' });
+    return;
+  }
+  if (!already) {
+    const limit = await memberLimitError(inv.workspace_id, 1, false);
+    if (limit) {
+      res.status(402).json({ message: limit });
+      return;
+    }
+    await prisma.$transaction(async (tx) => {
+      await addMember(tx, inv.workspace_id, user.id, inv.role === 'admin' ? 'admin' : 'member');
+      await tx.invites.update({ where: { id: inv.id }, data: { accepted_at: new Date() } });
+    });
+    await bumpRev(inv.workspace_id);
+  }
+  // Workspace yang baru diikuti menjadi bawaan saat masuk berikutnya.
+  await prisma.users.update({ where: { id: user.id }, data: { workspace_id: inv.workspace_id } });
+  const fresh = await prisma.users.findUniqueOrThrow({ where: { id: user.id } });
+  res.json({ workspace_id: Number(inv.workspace_id), user: await presentUser(fresh) });
 }
 
 // ─── Personal API Tokens ───
