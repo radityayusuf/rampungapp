@@ -1,8 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
 import { prisma } from '../db';
 
 /**
- * Tujuan pembayaran paket Rampung, diatur superadmin: gambar QRIS dan/atau rekening bank.
- * Disimpan di tabel platform_settings (kunci "payment"), bukan di .env, agar bisa diubah tanpa deploy ulang.
+ * Tujuan pembayaran paket Rampung, diatur superadmin.
+ * Disimpan di payment_settings + payment_bank_accounts (bukan blob JSON).
+ * Gambar QRIS disimpan sebagai berkas; API tetap mengembalikan data URL agar UI tidak berubah.
  */
 export interface BankAccount {
   id: string;
@@ -13,34 +17,82 @@ export interface BankAccount {
 
 export interface PaymentSettings {
   accounts: BankAccount[];
-  /** Gambar QRIS sebagai data URL (PNG/JPEG/WebP, maks 1 MB) atau null. */
   qrisImage: string | null;
-  /** Nama merchant yang tampil di QRIS, agar pembeli dapat mencocokkan sebelum membayar. */
   qrisName: string;
   instructions: string;
-  /** Tambahkan 1–999 rupiah unik ke tiap tagihan agar transfer mudah dicocokkan. */
   uniqueCode: boolean;
 }
 
-const KEY = 'payment';
 export const MAX_ACCOUNTS = 10;
 export const QRIS_MAX_BYTES = 1024 * 1024;
+const qrisDir = path.join(__dirname, '../../uploads/qris');
+fs.mkdirSync(qrisDir, { recursive: true });
 
 export const emptySettings = (): PaymentSettings => ({ accounts: [], qrisImage: null, qrisName: '', instructions: '', uniqueCode: true });
 
+function toDataUrl(file: string | null): string | null {
+  if (!file) return null;
+  const full = path.join(qrisDir, path.basename(file));
+  if (!fs.existsSync(full)) return null;
+  const ext = path.extname(full).toLowerCase();
+  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+  return `data:${mime};base64,${fs.readFileSync(full).toString('base64')}`;
+}
+
 export async function getPaymentSettings(): Promise<PaymentSettings> {
-  const row = await prisma.platform_settings.findUnique({ where: { key: KEY } });
+  const row = await prisma.payment_settings.findUnique({ where: { id: 1 }, include: { accounts: { orderBy: { position: 'asc' } } } });
   if (!row) return emptySettings();
-  try {
-    return { ...emptySettings(), ...(JSON.parse(row.value) as Partial<PaymentSettings>) };
-  } catch {
-    return emptySettings();
-  }
+  return {
+    accounts: row.accounts.map((a) => ({ id: String(a.id), bank: a.bank_name, number: a.account_number, holder: a.account_holder })),
+    qrisImage: toDataUrl(row.qris_image_path),
+    qrisName: row.merchant_name,
+    instructions: row.instructions ?? '',
+    uniqueCode: row.unique_code_enabled,
+  };
 }
 
 export async function savePaymentSettings(s: PaymentSettings, userId: bigint): Promise<void> {
-  const value = JSON.stringify(s);
-  await prisma.platform_settings.upsert({ where: { key: KEY }, create: { key: KEY, value, updated_by: userId }, update: { value, updated_by: userId } });
+  let imagePath: string | null = null;
+  if (s.qrisImage && s.qrisImage.startsWith('data:')) {
+    const match = /^data:([^;]+);base64,(.*)$/s.exec(s.qrisImage);
+    if (match) {
+      const ext = match[1] === 'image/png' ? '.png' : match[1] === 'image/webp' ? '.webp' : '.jpg';
+      const buffer = Buffer.from(match[2], 'base64');
+      if (buffer.length <= QRIS_MAX_BYTES) {
+        imagePath = `${crypto.randomBytes(12).toString('hex')}${ext}`;
+        fs.writeFileSync(path.join(qrisDir, imagePath), buffer);
+      }
+    }
+  } else if (s.qrisImage) {
+    imagePath = path.basename(s.qrisImage);
+  }
+
+  const existing = await prisma.payment_settings.findUnique({ where: { id: 1 }, select: { qris_image_path: true } });
+  await prisma.payment_settings.upsert({
+    where: { id: 1 },
+    create: {
+      id: 1, qris_image_path: imagePath, merchant_name: s.qrisName, instructions: s.instructions,
+      unique_code_enabled: s.uniqueCode, updated_by: userId,
+    },
+    update: {
+      qris_image_path: imagePath ?? undefined, merchant_name: s.qrisName, instructions: s.instructions,
+      unique_code_enabled: s.uniqueCode, updated_by: userId,
+    },
+  });
+  if (existing?.qris_image_path && existing.qris_image_path !== imagePath) {
+    fs.rmSync(path.join(qrisDir, path.basename(existing.qris_image_path)), { force: true });
+  }
+
+  await prisma.payment_bank_accounts.deleteMany({ where: { payment_settings_id: 1 } });
+  for (const [i, a] of s.accounts.entries()) {
+    // id lama dipertahankan supaya klien tidak bingung, tetapi kunci utama tetap autoincrement.
+    await prisma.payment_bank_accounts.create({
+      data: {
+        payment_settings_id: 1, bank_name: a.bank, account_number: a.number,
+        account_holder: a.holder, position: i,
+      },
+    });
+  }
 }
 
 export const isPaymentConfigured = (s: PaymentSettings) => !!s.qrisImage || s.accounts.length > 0;
@@ -55,7 +107,6 @@ export const publicPaymentInfo = (s: PaymentSettings) => ({
 
 const clean = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '');
 
-/** Validasi input superadmin. Mengembalikan pesan galat atau data bersih. */
 export function parseSettingsInput(body: unknown, current: PaymentSettings): { error: string } | { value: PaymentSettings } {
   const b = (body ?? {}) as Record<string, unknown>;
   const rawAccounts = b.accounts;

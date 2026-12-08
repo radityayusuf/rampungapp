@@ -2,6 +2,7 @@ import { Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { prisma } from '../db';
 import { AuthRequest } from '../types';
+import { primaryMembership } from '../services/membership';
 
 export const IDLE_DAYS = 30;
 
@@ -47,7 +48,8 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
       where: { id: row.user_id },
     });
 
-    if (!user || !user.workspace_id) {
+    const membership = user ? await primaryMembership(user.id) : null;
+    if (!user || !membership) {
       res.status(401).json({ message: 'Sesi tidak valid. Silakan masuk lagi.' });
       return;
     }
@@ -61,11 +63,18 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
     }
 
     const workspace = await prisma.workspaces.findUnique({
-      where: { id: user.workspace_id },
+      where: { id: membership.workspace_id },
+      select: { id: true, name: true, rev: true },
     });
 
     req.user = {
-      ...user,
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      email_verified_at: user.email_verified_at,
+      is_superadmin: user.is_superadmin,
+      workspace_id: membership.workspace_id,
+      role: membership.role,
       workspace,
     };
     req.tokenHash = hash;

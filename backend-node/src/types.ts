@@ -1,10 +1,21 @@
 import { Request } from 'express';
-import { users, workspaces } from '@prisma/client';
 
-export type UserRole = 'owner' | 'admin' | 'member';
+export type UserRole = 'owner' | 'admin' | 'member' | 'superadmin';
 
-export interface AuthenticatedUser extends users {
-  workspace?: workspaces | null;
+/**
+ * Identitas request. `workspace_id` dan `role` TIDAK ada di tabel users: keduanya
+ * diturunkan dari workspace_members oleh middleware autentikasi.
+ */
+export interface AuthenticatedUser {
+  id: bigint;
+  name: string;
+  email: string;
+  email_verified_at: Date | null;
+  is_superadmin: boolean;
+  workspace_id: bigint;
+  role: string;
+  workspace?: { id: bigint; name: string; rev: bigint } | null;
+  [key: string]: unknown;
 }
 
 export interface AuthRequest extends Request {

@@ -2,6 +2,7 @@ import { Server as HttpServer } from 'http';
 import { Server, Socket } from 'socket.io';
 import crypto from 'crypto';
 import { prisma } from './db';
+import { primaryMembership } from './services/membership';
 
 let io: Server | null = null;
 
@@ -34,12 +35,13 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]): Server
         where: { id: apiToken.user_id },
       });
 
-      if (!user || !user.workspace_id) {
+      const membership = user ? await primaryMembership(user.id) : null;
+      if (!user || !membership) {
         return next(new Error('Authentication error: User or workspace not found'));
       }
 
       socket.data.userId = Number(user.id);
-      socket.data.workspaceId = Number(user.workspace_id);
+      socket.data.workspaceId = Number(membership.workspace_id);
       socket.data.name = user.name;
 
       next();

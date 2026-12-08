@@ -178,7 +178,7 @@ describe('lupa & atur ulang kata sandi', () => {
       expect((await post('/api/auth/reset', body)).status).toBeLessThan(500);
     }
 
-    await prisma.password_reset_tokens.update({ where: { email: EMAIL }, data: { created_at: new Date(Date.now() - 61 * 60_000) } });
+    await prisma.password_reset_tokens.update({ where: { email: EMAIL }, data: { expires_at: new Date(Date.now() - 60_000) } });
     await post('/api/auth/reset', { email: EMAIL, token: plain, password: 'baruSekali9' }).expect(422);
   });
 });

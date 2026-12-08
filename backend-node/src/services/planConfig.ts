@@ -81,6 +81,34 @@ export async function loadPlanConfig(): Promise<PlanConfig> {
 export async function savePlanConfig(cfg: PlanConfig, userId: bigint) {
   const value = JSON.stringify(cfg);
   await prisma.platform_settings.upsert({ where: { key: KEY }, create: { key: KEY, value, updated_by: userId }, update: { value, updated_by: userId } });
+
+  // Tabel plans adalah sumber kebenaran harga/batas: selaraskan juga datanya.
+  const codes: Record<string, 'free' | 'pro' | 'business' | 'enterprise'> = {
+    gratis: 'free', pro: 'pro', bisnis: 'business', enterprise: 'enterprise',
+  };
+  for (const [ui, code] of Object.entries(codes)) {
+    const price = ui === 'gratis' || ui === 'enterprise' ? 0 : cfg.prices[ui as 'pro' | 'bisnis'];
+    const l = ui === 'enterprise' ? null : cfg.limits[ui as 'gratis' | 'pro' | 'bisnis'];
+    const row = await prisma.plans.findUnique({ where: { code }, select: { id: true } });
+    if (!row) continue;
+    await prisma.plans.update({
+      where: { id: row.id },
+      data: {
+        price_monthly: price,
+        price_yearly: price * cfg.yearlyChargedMonths,
+        max_members: l?.members ?? null,
+        max_active_projects: l?.activeProjects ?? null,
+        storage_bytes: l?.storageGb == null ? null : Math.round(l.storageGb * GB),
+        max_modules: ui === 'free' ? 0 : ui === 'pro' ? cfg.proBusinessModules : 4,
+        trial_days: ui === 'free' ? cfg.trialDays : 0,
+        pro_modules: ui === 'pro' ? cfg.proBusinessModules : 4,
+        features_json: JSON.stringify(cfg.catalog[ui as keyof PlanConfig['catalog']]),
+      },
+    });
+    await prisma.plan_price_history.create({
+      data: { plan_id: row.id, changed_by: userId, old_json: null, new_json: JSON.stringify({ code, price, limits: l }) },
+    });
+  }
   apply(cfg);
 }
 

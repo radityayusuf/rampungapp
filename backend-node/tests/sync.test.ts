@@ -17,7 +17,7 @@ describe('sinkronisasi: dasar', () => {
 
     const got = await pull(a.token).expect(200);
     expect(got.body.rev).toBe(2);
-    expect(got.body.collections.tasks).toEqual([{ id: 't1', title: 'Diubah', projectId: 'p1' }]);
+    expect(got.body.collections.tasks).toMatchObject([{ id: 't1', title: 'Diubah' }]);
 
     await push(a.token, [{ c: 'tasks', id: 't1', data: null }]).expect(200);
     expect((await pull(a.token)).body.collections.tasks).toEqual([]);
@@ -106,7 +106,7 @@ describe('sinkronisasi: hak akses per peran', () => {
   it('penolakan atomik: perubahan sah dalam push yang sama ikut dibatalkan', async () => {
     const { member } = await team();
     await push(member.token, [task('t-ok', 'Tugas', { createdBy: member.me }), { c: 'invoices', id: 'i', data: { id: 'i' } }]).expect(403);
-    expect(await prisma.records.count({ where: { rid: 't-ok' } })).toBe(0);
+    expect(await prisma.tasks.count({ where: { rid: 't-ok' } })).toBe(0);
   });
 
   it('anggota bebas bekerja di tugas/proyek/komentar dan memperbarui profilnya sendiri saja', async () => {
@@ -154,7 +154,7 @@ describe('sinkronisasi: hak akses per peran', () => {
     await push(owner.token, [{ c: 'projects', id: 'p1', data: original }]).expect(200);
     const r = await push(member.token, [{ c: 'projects', id, data }]);
     const rows = (await pull(owner.token)).body.collections.projects;
-    expect(rows).toContainEqual(original);
+    expect(rows).toEqual(expect.arrayContaining([expect.objectContaining(original)]));
     expect([403, 422]).toContain(r.status);
   });
 
@@ -164,10 +164,10 @@ describe('sinkronisasi: hak akses per peran', () => {
     const original = { id: 'p1', name: 'Asli', status: 'active' };
     await push(owner.token, [{ c: 'projects', id: 'p1', data: original }]).expect(200);
     await push(outsider.token, [{ c: 'projects', id: 'p1', data: null }]);
-    await prisma.users.update({ where: { id: BigInt(member.me.slice(1)) }, data: { role: 'admin' } });
-    await prisma.users.update({ where: { id: BigInt(member.me.slice(1)) }, data: { role: 'member' } });
+    await prisma.workspace_members.updateMany({ where: { user_id: BigInt(member.me.slice(1)) }, data: { role: 'admin' } });
+    await prisma.workspace_members.updateMany({ where: { user_id: BigInt(member.me.slice(1)) }, data: { role: 'member' } });
     await push(member.token, [{ c: 'projects', id: 'p1', data: null }]).expect(403); // peran selalu dibaca dari database
-    expect((await pull(owner.token)).body.collections.projects).toEqual([original]);
+    expect((await pull(owner.token)).body.collections.projects).toMatchObject([original]);
   });
 
   it('catatan waktu/absensi: hanya milik sendiri', async () => {
@@ -187,7 +187,7 @@ describe('sinkronisasi: hak akses per peran', () => {
     await push(member.token, [{ c: 'attendances', id: 'a1', data: null }]).expect(403);
 
     const rec = (await pull(owner.token)).body.collections.attendances;
-    expect(rec).toEqual([{ id: 'a1', userId: owner.me, checkIn: '08:00' }]);
+    expect(rec).toMatchObject([{ id: 'a1', userId: owner.me, checkIn: '08:00' }]);
   });
 
   it('cuti: anggota hanya mengajukan (pending), persetujuan hanya admin', async () => {

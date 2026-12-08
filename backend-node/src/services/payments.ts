@@ -1,6 +1,7 @@
 import { prisma } from '../db';
 import { broadcastSync } from '../socket';
-import { addMonths, effectivePlan, isPlan } from './plans';
+import { addMonths, isPlan } from './plans';
+import { planCodeOf } from './workspacePlan';
 
 export type PaymentRow = NonNullable<Awaited<ReturnType<typeof prisma.payments.findUnique>>>;
 
@@ -77,17 +78,24 @@ export async function approvePayment(id: bigint, reviewerId: bigint, note?: stri
     }
 
     const meta = metaOf(pay);
-    const ws = await tx.workspaces.findUnique({ where: { id: pay.workspace_id } });
+    const ws = await tx.workspaces.findUnique({
+      where: { id: pay.workspace_id },
+      select: { id: true, plan: { select: { id: true, code: true } }, plan_until: true },
+    });
     let rev: number | null = null;
     if (ws && isPlan(meta.plan) && meta.months) {
       // Perpanjangan paket yang sama dihitung dari akhir masa aktif; ganti paket dimulai sekarang (tanpa prorata).
-      const current = effectivePlan(ws, now);
+      const current = planCodeOf(ws);
       const base = current === meta.plan && ws.plan_until && ws.plan_until > now ? ws.plan_until : now;
-      const updated = await tx.workspaces.update({
-        where: { id: ws.id },
-        data: { plan: meta.plan, plan_until: addMonths(base, meta.months), rev: { increment: 1 } },
-      });
-      rev = Number(updated.rev);
+      const planCode = meta.plan === 'bisnis' ? 'business' : meta.plan === 'gratis' ? 'free' : meta.plan;
+      const plan = await tx.plans.findUnique({ where: { code: planCode as any }, select: { id: true } });
+      if (plan) {
+        const updated = await tx.workspaces.update({
+          where: { id: ws.id },
+          data: { plan_id: plan.id, plan_until: addMonths(base, meta.months), rev: { increment: 1 } },
+        });
+        rev = Number(updated.rev);
+      }
     }
     return { ok: true as const, pay: (await tx.payments.findUnique({ where: { id } }))!, rev };
   });

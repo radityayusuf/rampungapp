@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db';
-import { app, auth, resetDb, signUp, team } from './helpers';
+import { app, auth, resetDb, signUp, team, roleOf, workspaceOf } from './helpers';
 
 beforeEach(resetDb);
 
@@ -27,7 +27,7 @@ describe('anggota', () => {
     await patch(`/api/members/${member.id}`, member.token, { role: 'admin' }).expect(403);
     await patch(`/api/members/${member.id}`, owner.token, { role: 'owner' }).expect(422);
     await patch(`/api/members/${member.id}`, owner.token, { role: 'admin' }).expect(200);
-    expect((await prisma.users.findUnique({ where: { id: BigInt(member.id) } }))!.role).toBe('admin');
+    expect(await roleOf(member.id)).toBe('admin');
     await patch(`/api/members/${owner.id}`, owner.token, { role: 'member' }).expect(422);
     await patch(`/api/members/${stranger.id}`, owner.token, { role: 'member' }).expect(404); // bukan anggotanya
   });
@@ -50,9 +50,8 @@ describe('anggota', () => {
 
     await del(`/api/members/${member.id}`, owner.token).expect(200);
     await get('/api/sync', member.token).expect(401);
-    const u = await prisma.users.findUnique({ where: { id: BigInt(member.id) } });
-    expect(Number(u!.workspace_id)).not.toBe(owner.workspaceId);
-    expect(u!.role).toBe('owner');
+    expect(await workspaceOf(member.id)).not.toBe(owner.workspaceId);
+    expect(await roleOf(member.id)).toBe('owner');
   });
 
   it('tidak bisa mengeluarkan pemilik, diri sendiri, anggota workspace lain; anggota biasa ditolak', async () => {

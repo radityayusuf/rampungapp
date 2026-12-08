@@ -168,15 +168,15 @@ const CreateProject: React.FC = () => {
 };
 
 const Modules: React.FC = () => {
-  const { modal, setModal, workspace, toggleModule, canUseModule } = useApp();
+  const { modal, setModal, workspace, toggleModule, canUseModule, canManage } = useApp();
   return (
     <Modal open={modal === 'modules'} onClose={() => setModal(null)} title="Toko modul" wide>
       <div className="flex flex-col gap-3">
-        <p className="m-0 text-sm text-arang-muted">Modul inti selalu aktif. Nyalakan modul bisnis hanya yang tim kamu butuhkan. Paket Pro: 1 modul bisnis, Bisnis: semua.</p>
+        <p className="m-0 text-sm text-arang-muted">Modul inti selalu aktif. Nyalakan modul bisnis hanya yang tim kamu butuhkan. Paket Pro: 1 modul bisnis, Bisnis: semua.{!canManage ? ' Hanya pemilik atau admin yang dapat mengubah modul.' : ''}</p>
         {MODULES.map((m) => { const on = workspace.enabledModules[m.key]; const ok = canUseModule(m.key); return (
           <div key={m.key} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-4">
             <div className="flex min-w-0 flex-[1_1_260px] flex-col gap-0.5"><span className="flex items-center gap-2 font-bold">{m.name}{!ok && <Pill bg="#ECEEEA" fg="#3D4750" className="font-bold">{m.minPlan === 'bisnis' ? 'BISNIS' : 'PRO'}</Pill>}</span><span className="text-[13px] text-arang-muted">{m.desc}</span></div>
-            <button type="button" role="switch" aria-checked={on} aria-label={m.name} onClick={() => toggleModule(m.key)} className="relative h-7 w-12 cursor-pointer rounded-full border-0" style={{ background: on ? '#0B7A6B' : '#C9CEC8' }}><span className="absolute top-1 h-5 w-5 rounded-full bg-white transition-all" style={{ left: on ? 24 : 4 }} /></button>
+            <button type="button" role="switch" aria-checked={on} aria-label={m.name} disabled={!canManage} onClick={() => toggleModule(m.key)} className="relative h-7 w-12 cursor-pointer rounded-full border-0 disabled:cursor-not-allowed disabled:opacity-60" style={{ background: on ? '#0B7A6B' : '#C9CEC8' }}><span className="absolute top-1 h-5 w-5 rounded-full bg-white transition-all" style={{ left: on ? 24 : 4 }} /></button>
           </div>); })}
       </div>
     </Modal>

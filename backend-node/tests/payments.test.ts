@@ -24,7 +24,7 @@ const sys = (t: string) => ({
 
 async function superadmin() {
   const s = await signUp('Super');
-  await prisma.users.update({ where: { id: BigInt(s.id) }, data: { role: 'superadmin' } });
+  await prisma.users.update({ where: { id: BigInt(s.id) }, data: { is_superadmin: true } });
   return s;
 }
 
@@ -168,7 +168,7 @@ describe('paket bertingkat berharga tetap', () => {
       const inv = await request(app).post('/api/invites').set(auth(owner.token)).send({ email: `r${i}@test.id`, role: 'member' }).expect(201);
       await signUp(`R${i}`, { email: `r${i}@test.id`, invite: inv.body.token });
     }
-    expect(await prisma.users.count({ where: { workspace_id: BigInt(owner.workspaceId) } })).toBe(9);
+    expect(await prisma.workspace_members.count({ where: { workspace_id: BigInt(owner.workspaceId) } })).toBe(9);
     const a = (await checkout(solo.token, { plan: 'pro', period: 'monthly' }).expect(201)).body;
     const b = (await checkout(owner.token, { plan: 'pro', period: 'monthly' }).expect(201)).body;
     expect(a.amount).toBe(149_000);
@@ -223,7 +223,7 @@ describe('bukti transfer', () => {
 
     const r = await proof(owner.token, order).expect(200);
     expect(r.body).toMatchObject({ status: 'submitted', hasProof: true, proofName: 'bukti.png', meta: { transfer: { method: 'bank', senderName: 'Budi' } } });
-    const first = (await prisma.payments.findFirst({ where: { order_id: order } }))!.proof_file!;
+    const first = (await prisma.payments.findFirst({ where: { order_id: order }, include: { proof: true } }))!.proof!.file_path;
     expect(fs.existsSync(path.join(proofDir, first))).toBe(true);
 
     await proof(owner.token, order, PDF, 'transfer.pdf').expect(200);

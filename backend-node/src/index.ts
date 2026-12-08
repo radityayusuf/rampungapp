@@ -4,6 +4,7 @@ import path from 'path';
 import { createApp, getAllowedOrigins } from './app';
 import { initSocket } from './socket';
 import { loadPlanConfig } from './services/planConfig';
+import { ensureDefaults } from './services/catalog';
 import { startDueReminders } from './services/dueReminders';
 
 const port = parseInt(process.env.PORT || '8000', 10);
@@ -19,8 +20,9 @@ initSocket(server, getAllowedOrigins());
 startDueReminders();
 
 // Konfigurasi paket (harga & batas) dimuat dari database sebelum menerima permintaan.
-loadPlanConfig()
-  .catch((e) => console.error('Gagal memuat konfigurasi paket, memakai bawaan:', e))
+ensureDefaults()
+  .then(() => loadPlanConfig())
+  .catch((e) => console.error('Gagal menyiapkan katalog paket/modul, memakai bawaan:', e))
   .finally(() => server.listen(port, () => {
   console.log(`🚀 Rampung Node.js Backend berjalan di http://localhost:${port}`);
   console.log(`🔌 WebSocket aktif di ws://localhost:${port}`);

@@ -3,12 +3,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db';
 import { DEFAULT_PLAN_CONFIG, getPlanConfig, loadPlanConfig, resetPlanConfig } from '../src/services/planConfig';
 import { LIMITS, PLAN_PRICE_MONTH } from '../src/services/plans';
-import { app, auth, push, resetDb, signUp } from './helpers';
+import { app, auth, push, resetDb, setPlan, signUp } from './helpers';
 
 
 async function superadmin() {
   const s = await signUp('Super');
-  await prisma.users.update({ where: { id: BigInt(s.id) }, data: { role: 'superadmin' } });
+  await prisma.users.update({ where: { id: BigInt(s.id) }, data: { is_superadmin: true } });
   return s;
 }
 const cfg = (over: Record<string, unknown> = {}) => ({ ...structuredClone(DEFAULT_PLAN_CONFIG), ...over });
@@ -120,7 +120,7 @@ describe('Superadmin mengelola paket & batas', () => {
     const s = await superadmin();
     await put(s.token, cfg({ proBusinessModules: 2 })).expect(200);
     const owner = await signUp('Pemilik');
-    await prisma.workspaces.update({ where: { id: BigInt(owner.workspaceId) }, data: { plan: 'pro', plan_until: new Date(Date.now() + 30 * 864e5) } });
+    await setPlan(owner.workspaceId, 'pro');
     await push(owner.token, [{ c: 'workspace', id: 'ws', data: { id: 'ws', enabledModules: { crm: true, finance: true, sdm: true } } }]).expect(200);
     const w = (await request(app).get('/api/sync').set(auth(owner.token))).body.collections.workspace[0];
     expect(Object.values(w.enabledModules).filter(Boolean)).toHaveLength(2);
