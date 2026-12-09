@@ -20,7 +20,6 @@ export class ApiError extends Error {
 let activeWorkspace: number | null = null;
 const WS_KEY = 'rampung_workspace';
 export const getActiveWorkspace = () => activeWorkspace;
-// sessionStorage = milik tab ini (bertahan saat dimuat ulang); localStorage = pilihan terakhir untuk tab baru.
 export const setActiveWorkspace = (id: number | null) => {
   activeWorkspace = id;
   for (const store of [sessionStorage, localStorage]) {
@@ -30,7 +29,6 @@ export const setActiveWorkspace = (id: number | null) => {
     } catch { /* abaikan */ }
   }
 };
-/** Workspace yang dibuka tab ini sebelum dimuat ulang; tab baru memakai pilihan terakhir di peramban ini. */
 export const storedWorkspace = (): number | null => {
   for (const store of [sessionStorage, localStorage]) {
     try { const v = Number(store.getItem(WS_KEY)); if (Number.isInteger(v) && v > 0) return v; } catch { /* abaikan */ }
@@ -38,7 +36,6 @@ export const storedWorkspace = (): number | null => {
   return null;
 };
 const wsHeader = (): Record<string, string> => (activeWorkspace ? { 'X-Workspace-Id': String(activeWorkspace) } : {});
-/** Dipanggil saat server menyatakan pengguna bukan lagi anggota workspace yang dibuka. */
 const lostWorkspace = () => window.dispatchEvent(new CustomEvent('rampung:no-workspace'));
 
 export const getToken = () => {
@@ -120,9 +117,9 @@ export function saveBlob(blob: Blob, filename: string, open = false) {
 
 export type Role = 'owner' | 'admin' | 'member' | 'superadmin' | 'client';
 export interface ApiUser { id: number; name: string; email: string; role: Role; workspace_id: number; workspace_name: string; is_superadmin?: boolean }
+export interface ApiWorkspace { id: number; name: string; role: Role; plan: 'gratis' | 'pro' | 'bisnis' | 'enterprise'; members: number; current: boolean; isDefault: boolean }
 export interface Change { c: string; id: string; data: unknown | null }
 export interface PullResult { empty: boolean; rev: number; role?: Role; collections: Record<string, unknown[]> }
-export interface ApiWorkspace { id: number; name: string; role: Role; plan: string; members: number; current: boolean; isDefault: boolean }
 export interface ApiMember { id: number; name: string; email: string; role: Role }
 export interface ApiInvite { id: number; email: string; role: Role; token: string; created_at: string }
 export interface ApiToken { id: number; name: string; created_at: string; last_used_at: string | null }
@@ -263,12 +260,17 @@ export const api = {
   reset: (email: string, token: string, password: string) => call<{ token: string; user: ApiUser }>('/auth/reset', { method: 'POST', body: { email, token, password }, auth: false }),
   me: () => call<{ user: ApiUser }>('/auth/me'),
   updateMe: (name: string) => call<{ user: ApiUser }>('/auth/me', { method: 'PATCH', body: { name } }),
-  logout: () => call<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
-  uploadAvatar: (image: Blob) => { const f = new FormData(); f.append('avatar', image, 'avatar.jpg'); return callForm<{ url: string }>('/auth/me/avatar', f); },
+  uploadAvatar: (blob: Blob) => { const f = new FormData(); f.set('avatar', blob, 'avatar.jpg'); return callForm<{ url: string }>('/auth/me/avatar', f); },
   deleteAvatar: () => call<{ ok: boolean }>('/auth/me/avatar', { method: 'DELETE' }),
+  logout: () => call<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
   pull: () => call<PullResult>('/sync'),
   rev: () => call<{ rev: number }>('/sync/rev'),
   push: (changes: Change[]) => call<{ ok: boolean; rev: number; prev: number }>('/sync', { method: 'POST', body: { changes } }),
+
+  workspaces: () => call<{ workspaces: ApiWorkspace[] }>('/workspaces'),
+  createWorkspace: (name: string) => call<{ workspace: { id: number; name: string } }>('/workspaces', { method: 'POST', body: { name } }),
+  setDefaultWorkspace: (id: number) => call<{ ok: boolean }>(`/workspaces/${id}/default`, { method: 'POST' }),
+  leaveWorkspace: (id: number) => call<{ ok: boolean; defaultWorkspaceId: number | null }>(`/workspaces/${id}/leave`, { method: 'POST' }),
 
   members: () => call<{ members: ApiMember[] }>('/members'),
   setRole: (id: number, role: 'admin' | 'member') => call<{ ok: boolean }>(`/members/${id}`, { method: 'PATCH', body: { role } }),
@@ -278,10 +280,6 @@ export const api = {
   revokeInvite: (id: number) => call<{ ok: boolean }>(`/invites/${id}`, { method: 'DELETE' }),
   inviteInfo: (token: string) => call<{ email: string; role: Role; workspace_name: string; has_account: boolean }>(`/invites/${encodeURIComponent(token)}`, { auth: false }),
   acceptInvite: (token: string) => call<{ workspace_id: number; user: ApiUser }>('/invites/accept', { method: 'POST', body: { token } }),
-  workspaces: () => call<{ workspaces: ApiWorkspace[] }>('/workspaces'),
-  createWorkspace: (name: string) => call<{ workspace: { id: number; name: string } }>('/workspaces', { method: 'POST', body: { name } }),
-  setDefaultWorkspace: (id: number) => call<{ ok: boolean }>(`/workspaces/${id}/default`, { method: 'POST' }),
-  leaveWorkspace: (id: number) => call<{ ok: boolean; defaultWorkspaceId: number | null }>(`/workspaces/${id}/leave`, { method: 'POST' }),
 
   tokens: () => call<{ tokens: ApiToken[] }>('/tokens'),
   createToken: (name: string) => call<{ token: string }>('/tokens', { method: 'POST', body: { name } }),
@@ -299,7 +297,7 @@ export const api = {
       method: 'POST',
       headers: {
         Accept: 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(token ? { Authorization: `Bearer ${token}`, ...wsHeader() } : {}),
       },
       body: formData,
     });

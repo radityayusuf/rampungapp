@@ -1,11 +1,11 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { API_BASE } from '../lib/api';
 import { ArrowDown, ArrowUp, Check, CheckCircle2, Equal, Info, MessageCircle, X } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import type { Priority, TaskStatus } from '../types';
 import { PRIORITY, STATUS, labelColors } from '../lib/meta';
+import { API_BASE } from '../lib/api';
 
-export { Logo, LogoMark } from './Logo';
+export { BRAND, Logo, LogoMark, LogoWordmark } from './Logo';
 
 export const Avatar: React.FC<{ userId: string; size?: number; ring?: boolean; className?: string }> = ({ userId, size = 26, ring, className = '' }) => {
   const { user } = useApp();

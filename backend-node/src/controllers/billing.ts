@@ -91,7 +91,7 @@ export async function getBilling(req: AuthRequest, res: Response): Promise<void>
 /** Pilih kode unik 1–999 yang belum dipakai tagihan aktif lain dengan nominal dasar yang sama. */
 async function pickUniqueCode(base: number): Promise<number> {
   const active = await prisma.payments.findMany({
-    where: { kind: 'plan', status: { in: ['pending', 'submitted'] }, base_amount: BigInt(base) },
+    where: { kind: 'plan', status: { in: ['pending', 'submitted'] }, base_amount: base },
     select: { unique_code: true },
   });
   const used = new Set(active.map((a) => a.unique_code));
@@ -135,7 +135,7 @@ export async function checkout(req: AuthRequest, res: Response): Promise<void> {
   const meta = { plan, period, seats: q.seats, months: q.months, pricePerMonth: q.pricePerMonth, flat: true, memberLimit: q.memberLimit };
 
   // Pakai ulang tagihan yang masih aktif untuk pembelian yang sama persis.
-  const open = await prisma.payments.findMany({ where: { workspace_id: wsId, kind: 'plan', status: { in: ['pending', 'submitted'] }, base_amount: BigInt(q.amount) }, orderBy: { id: 'desc' } });
+  const open = await prisma.payments.findMany({ where: { workspace_id: wsId, kind: 'plan', status: { in: ['pending', 'submitted'] }, base_amount: q.amount }, orderBy: { id: 'desc' } });
   const same = open.find((p) => {
     const m = metaOf(p);
     return statusOf(p) !== 'expired' && m.plan === plan && m.period === period;
@@ -147,10 +147,13 @@ export async function checkout(req: AuthRequest, res: Response): Promise<void> {
 
   const code = settings.uniqueCode ? await pickUniqueCode(q.amount) : 0;
   const orderId = `RMP-${wsId}-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+  const planRow = await prisma.plans.findUnique({ where: { code: plan === 'bisnis' ? 'business' : 'pro' }, select: { id: true } });
+  if (!planRow) { res.status(503).json({ message: 'Katalog paket belum siap.' }); return; }
   const pay = await prisma.payments.create({
     data: {
-      workspace_id: wsId, kind: 'plan', invoice_rid: `plan:${plan}:${period}`, order_id: orderId,
-      amount: BigInt(q.amount + code), base_amount: BigInt(q.amount), unique_code: code,
+      workspace_id: wsId, plan_id: planRow.id, billing_cycle: period as any, months: q.months,
+      kind: 'plan', invoice_rid: `plan:${plan}:${period}`, order_id: orderId,
+      amount: q.amount + code, base_amount: q.amount, unique_code: code,
       expires_at: new Date(Date.now() + PAYMENT_TTL_HOURS * 3600_000), created_by: user.id, meta: JSON.stringify(meta),
     },
   });
@@ -212,10 +215,28 @@ export async function submitProof(req: AuthRequest, res: Response): Promise<void
   const meta = { ...metaOf(pay), transfer: { method, senderName, note } };
 
   removeProof(pay.proof_file);
-  const updated = await prisma.payments.update({
-    where: { id: pay.id },
-    data: { status: 'submitted', proof_file: file.filename, proof_name: file.originalname.slice(0, 255), submitted_at: new Date(), meta: JSON.stringify(meta) },
-  });
+  const [updated] = await prisma.$transaction([
+    prisma.payments.update({
+      where: { id: pay.id },
+      data: { status: 'submitted', proof_file: file.filename, proof_name: file.originalname.slice(0, 255), submitted_at: new Date(), meta: JSON.stringify(meta) },
+    }),
+    prisma.payment_proofs.upsert({
+      where: { order_id: pay.id },
+      create: {
+        order_id: pay.id,
+        file_path: file.filename,
+        mime: file.mimetype || 'application/octet-stream',
+        size_bytes: BigInt(file.size || 0),
+        uploaded_by: req.user!.id,
+      },
+      update: {
+        file_path: file.filename,
+        mime: file.mimetype || 'application/octet-stream',
+        size_bytes: BigInt(file.size || 0),
+        uploaded_by: req.user!.id,
+      },
+    }),
+  ]);
   res.json(presentPayment(updated));
 }
 
@@ -269,7 +290,9 @@ export async function startTrial(req: AuthRequest, res: Response): Promise<void>
     return;
   }
   const until = new Date(Date.now() + PLAN_RUNTIME.trialDays * 864e5);
-  const ws = await prisma.workspaces.update({ where: { id: wsId }, data: { plan: 'pro', plan_until: until, trial_used: true, rev: { increment: 1 } } });
+  const plan = await prisma.plans.findUnique({ where: { code: 'pro' }, select: { id: true } });
+  if (!plan) { res.status(503).json({ message: 'Katalog paket belum siap.' }); return; }
+  const ws = await prisma.workspaces.update({ where: { id: wsId }, data: { plan_id: plan.id, plan_until: until, trial_used_at: new Date(), rev: { increment: 1 } } });
   broadcastSync(Number(wsId), { rev: Number(ws.rev), senderId: Number(user.id), applied: 0 });
   res.json({ plan: 'pro', planUntil: until.toISOString(), trial: true });
 }

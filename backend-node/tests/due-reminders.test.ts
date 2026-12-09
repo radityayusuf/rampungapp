@@ -72,6 +72,6 @@ describe('otomasi "Tenggat besok"', () => {
     await Promise.all([runDueReminders(NOW), runDueReminders(NOW)]);
     expect((await cols(a.token)).notifications).toHaveLength(1);
     expect((await cols(b.token)).notifications).toHaveLength(0);
-    expect(await prisma.records.count({ where: { collection: 'automationRuns' } })).toBe(1);
+    expect(await prisma.automation_runs.count()).toBe(1);
   });
 });

@@ -1,13 +1,14 @@
-import { bumpRev } from '../services/rev';
 import { Response } from 'express';
 import { prisma } from '../db';
 import { AuthRequest } from '../types';
 import { isSuperadminUser } from '../superadmin';
-import { connectedClients } from '../socket';
+import { connectedClients, broadcastSync } from '../socket';
+import { bumpRev } from '../services/rev';
 import { isStr, parseId } from '../validation';
-import { effectivePlan, isPlan } from '../services/plans';
-import { broadcastSync } from '../socket';
+import { isPlan } from '../services/plans';
+import { planCodeOf } from '../services/workspacePlan';
 import { cleanDemoData } from '../services/demoCleanup';
+import { slugify } from '../store/translate';
 
 function isSuperadmin(req: AuthRequest): boolean {
   return isSuperadminUser(req.user);
@@ -18,17 +19,16 @@ export async function getSystemStats(req: AuthRequest, res: Response): Promise<v
     res.status(403).json({ message: 'Akses ditolak: Hanya Administrator Sistem yang dapat mengakses.' });
     return;
   }
-
-  // Diukur sungguhan: versi dan waktu tanggap database, bukan teks tetap.
   const t0 = Date.now();
   const [{ v: dbVersion }] = await prisma.$queryRaw<{ v: string }[]>`SELECT VERSION() AS v`;
   const dbLatencyMs = Date.now() - t0;
-  const ws = connectedClients();
+  const wsClients = connectedClients();
 
-  const [totalUsers, totalWorkspaces, totalRecords, totalUploads, storageSum] = await Promise.all([
+  const [totalUsers, totalWorkspaces, totalProjects, totalTasks, totalUploads, storageSum] = await Promise.all([
     prisma.users.count(),
     prisma.workspaces.count(),
-    prisma.records.count(),
+    prisma.projects.count(),
+    prisma.tasks.count(),
     prisma.uploads.count(),
     prisma.uploads.aggregate({ _sum: { size: true } }),
   ]);
@@ -36,7 +36,7 @@ export async function getSystemStats(req: AuthRequest, res: Response): Promise<v
   res.json({
     totalUsers,
     totalWorkspaces,
-    totalRecords,
+    totalRecords: totalProjects + totalTasks,
     totalUploads,
     storageBytes: Number(storageSum._sum.size || 0),
     serverUptimeSeconds: Math.floor(process.uptime()),
@@ -44,150 +44,126 @@ export async function getSystemStats(req: AuthRequest, res: Response): Promise<v
     memoryUsageMB: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
     database: `MySQL ${dbVersion}`,
     dbLatencyMs,
-    websocket: ws === null ? 'Tidak aktif' : `${ws} klien terhubung`,
+    websocket: wsClients === null ? 'Tidak aktif' : `${wsClients} klien terhubung`,
     timestamp: new Date().toISOString(),
   });
 }
 
 export async function getSystemWorkspaces(req: AuthRequest, res: Response): Promise<void> {
-  if (!isSuperadmin(req)) {
-    res.status(403).json({ message: 'Akses ditolak.' });
-    return;
-  }
+  if (!isSuperadmin(req)) { res.status(403).json({ message: 'Akses ditolak.' }); return; }
 
-  const [workspaces, users, members, records] = await Promise.all([
-    prisma.workspaces.findMany({ orderBy: { id: 'desc' } }),
-    prisma.users.findMany({ select: { id: true, name: true, email: true } }),
-    prisma.memberships.findMany({ select: { workspace_id: true, user_id: true, role: true } }),
-    prisma.records.groupBy({ by: ['workspace_id'], _count: { id: true } }),
+  const [workspaces, memberships, projCounts, taskCounts, clientCounts, invCounts] = await Promise.all([
+    prisma.workspaces.findMany({ orderBy: { id: 'desc' }, include: { plan: { select: { code: true } } } }),
+    prisma.workspace_members.findMany({
+      select: { workspace_id: true, role: true, user: { select: { id: true, name: true, email: true, is_superadmin: true } } },
+    }),
+    prisma.projects.groupBy({ by: ['workspace_id'], where: { deleted_at: null }, _count: { id: true } }),
+    prisma.tasks.groupBy({ by: ['workspace_id'], where: { parent_task_id: null, deleted_at: null }, _count: { id: true } }),
+    prisma.clients.groupBy({ by: ['workspace_id'], where: { deleted_at: null }, _count: { id: true } }),
+    prisma.invoices.groupBy({ by: ['workspace_id'], where: { deleted_at: null }, _count: { id: true } }),
   ]);
 
-  const recordMap = new Map(records.map((r) => [Number(r.workspace_id), r._count.id]));
-  const userMap = new Map(users.map((u) => [u.id, u]));
+  const recordMap = new Map<bigint, number>();
+  for (const grp of [projCounts, taskCounts, clientCounts, invCounts]) {
+    for (const r of grp) recordMap.set(r.workspace_id, (recordMap.get(r.workspace_id) ?? 0) + r._count.id);
+  }
 
   const result = workspaces.map((w) => {
-    const wsMembers = members.filter((m) => m.workspace_id === w.id);
-    const ownerM = wsMembers.find((m) => m.role === 'owner') ?? wsMembers[0];
-    const owner = ownerM ? userMap.get(ownerM.user_id) : undefined;
+    const wsMembers = memberships.filter((m) => m.workspace_id === w.id);
+    const owner = wsMembers.find((m) => m.role === 'owner') ?? wsMembers[0];
     return {
       id: Number(w.id),
       name: w.name,
-      ownerName: owner?.name || 'Tanpa Pemilik',
-      ownerEmail: owner?.email || '-',
+      slug: w.slug,
+      ownerName: owner?.user.name || 'Tanpa Pemilik',
+      ownerEmail: owner?.user.email || '-',
       memberCount: wsMembers.length,
-      recordCount: recordMap.get(Number(w.id)) || 0,
-      plan: effectivePlan(w),
+      recordCount: recordMap.get(w.id) ?? 0,
+      plan: planCodeOf(w),
       planUntil: w.plan_until,
       createdAt: w.created_at,
     };
   });
-
   res.json({ workspaces: result });
 }
 
 export async function getSystemUsers(req: AuthRequest, res: Response): Promise<void> {
-  if (!isSuperadmin(req)) {
-    res.status(403).json({ message: 'Akses ditolak.' });
-    return;
-  }
-
-  const [users, workspaces, members] = await Promise.all([
+  if (!isSuperadmin(req)) { res.status(403).json({ message: 'Akses ditolak.' }); return; }
+  const [users, memberships] = await Promise.all([
     prisma.users.findMany({ orderBy: { id: 'desc' } }),
-    prisma.workspaces.findMany(),
-    prisma.memberships.findMany({ select: { workspace_id: true, user_id: true, role: true } }),
+    prisma.workspace_members.findMany({
+      orderBy: { id: 'asc' },
+      select: { user_id: true, workspace_id: true, role: true, workspace: { select: { name: true } } },
+    }),
   ]);
-
-  const wsMap = new Map(workspaces.map((w) => [Number(w.id), w.name]));
-
-  // Peran yang ditampilkan: superadmin (platform), selain itu peran di workspace bawaannya.
-  const result = users.map((u) => {
-    const mine = members.filter((m) => m.user_id === u.id);
-    const home = mine.find((m) => m.workspace_id === u.workspace_id) ?? mine[0];
-    const others = mine.length - (home ? 1 : 0);
-    return {
-      id: Number(u.id),
-      name: u.name,
-      email: u.email,
-      role: u.role === 'superadmin' ? 'superadmin' : home?.role ?? 'member',
-      workspaceId: home ? Number(home.workspace_id) : 0,
-      workspaceName: (home ? wsMap.get(Number(home.workspace_id)) ?? 'Workspace ' + home.workspace_id : '(tanpa workspace)') + (others > 0 ? ` (+${others} lainnya)` : ''),
-      createdAt: u.created_at,
-    };
+  const byUser = new Map<bigint, (typeof memberships)>();
+  for (const m of memberships) {
+    byUser.set(m.user_id, [...(byUser.get(m.user_id) ?? []), m]);
+  }
+  res.json({
+    users: users.map((u) => {
+      const mine = byUser.get(u.id) ?? [];
+      const home = mine.find((m) => m.workspace_id === u.default_workspace_id)
+        ?? mine.find((m) => m.role === 'owner')
+        ?? mine[0];
+      const others = mine.length - (home ? 1 : 0);
+      return {
+        id: Number(u.id),
+        name: u.name,
+        email: u.email,
+        role: u.is_superadmin ? 'superadmin' : (home?.role ?? 'member'),
+        workspaceId: home ? Number(home.workspace_id) : 0,
+        workspaceName: (home ? home.workspace.name : '(tanpa workspace)') + (others > 0 ? ` (+${others} lainnya)` : ''),
+        createdAt: u.created_at,
+      };
+    }),
   });
-
-  res.json({ users: result });
 }
 
 export async function deleteSystemUser(req: AuthRequest, res: Response): Promise<void> {
-  if (!isSuperadmin(req)) {
-    res.status(403).json({ message: 'Akses ditolak.' });
-    return;
-  }
-
+  if (!isSuperadmin(req)) { res.status(403).json({ message: 'Akses ditolak.' }); return; }
   const target = parseId(req.params.id);
-  if (target === null) {
-    res.status(404).json({ message: 'Pengguna tidak ditemukan.' });
-    return;
-  }
-  if (target === req.user?.id) {
-    res.status(422).json({ message: 'Tidak dapat menghapus akun Anda sendiri.' });
-    return;
-  }
-
+  if (target === null) { res.status(404).json({ message: 'Pengguna tidak ditemukan.' }); return; }
+  if (target === req.user?.id) { res.status(422).json({ message: 'Tidak dapat menghapus akun Anda sendiri.' }); return; }
   const found = await prisma.users.findUnique({ where: { id: target } });
-  if (!found) {
-    res.status(404).json({ message: 'Pengguna tidak ditemukan.' });
-    return;
-  }
+  if (!found) { res.status(404).json({ message: 'Pengguna tidak ditemukan.' }); return; }
 
+  // Workspace yang dipilikinya ikut dihapus (kaskade) agar tidak ada owner_id menggantung.
+  const owned = await prisma.workspaces.findMany({ where: { owner_id: target }, select: { id: true } });
+  for (const ws of owned) await prisma.workspaces.delete({ where: { id: ws.id } });
   await prisma.api_tokens.deleteMany({ where: { user_id: target } });
-  await prisma.memberships.deleteMany({ where: { user_id: target } });
+  await prisma.workspace_members.deleteMany({ where: { user_id: target } });
   await prisma.users.delete({ where: { id: target } });
-
   res.json({ message: 'Pengguna berhasil dihapus dari sistem.' });
 }
 
 export async function updateSystemUserRole(req: AuthRequest, res: Response): Promise<void> {
-  if (!isSuperadmin(req)) {
-    res.status(403).json({ message: 'Akses ditolak.' });
-    return;
-  }
-
+  if (!isSuperadmin(req)) { res.status(403).json({ message: 'Akses ditolak.' }); return; }
   const target = parseId(req.params.id);
   const role = req.body?.role;
   const allowed = ['superadmin', 'owner', 'admin', 'member'];
-  if (!isStr(role) || !allowed.includes(role)) {
-    res.status(422).json({ message: 'Role tidak valid.' });
-    return;
-  }
-  if (target === null || !(await prisma.users.findUnique({ where: { id: target } }))) {
-    res.status(404).json({ message: 'Pengguna tidak ditemukan.' });
-    return;
-  }
+  if (!isStr(role) || !allowed.includes(role)) { res.status(422).json({ message: 'Role tidak valid.' }); return; }
+  const found = await prisma.users.findUnique({ where: { id: target ?? -1 } });
+  if (target === null || !found) { res.status(404).json({ message: 'Pengguna tidak ditemukan.' }); return; }
 
-  // superadmin = peran platform. Peran lain berlaku di workspace bawaan pengguna (dan mencabut superadmin).
-  const updated = await prisma.users.update({ where: { id: target }, data: { role: role === 'superadmin' ? 'superadmin' : 'member' } });
-  if (role !== 'superadmin' && updated.workspace_id) {
-    await prisma.memberships.updateMany({ where: { workspace_id: updated.workspace_id, user_id: target }, data: { role } });
+  await prisma.users.update({ where: { id: target }, data: { is_superadmin: role === 'superadmin' } });
+  const membership = (found.default_workspace_id
+    ? await prisma.workspace_members.findFirst({ where: { user_id: target, workspace_id: found.default_workspace_id } })
+    : null) ?? await prisma.workspace_members.findFirst({ where: { user_id: target }, orderBy: { id: 'asc' } });
+  if (membership && (role === 'owner' || role === 'admin' || role === 'member')) {
+    await prisma.workspace_members.update({ where: { id: membership.id }, data: { role } });
   }
-  if (updated.workspace_id) await bumpRev(updated.workspace_id);
-
+  if (membership) await bumpRev(membership.workspace_id).catch(() => undefined);
   res.json({ message: 'Role pengguna berhasil diperbarui.', role });
 }
 
-/** Superadmin menetapkan paket workspace secara manual (mis. Enterprise hasil negosiasi, kompensasi). */
+/** Superadmin menetapkan paket workspace secara manual (mis. Enterprise hasil negosiasi). */
 export async function setWorkspacePlan(req: AuthRequest, res: Response): Promise<void> {
-  if (!isSuperadmin(req)) {
-    res.status(403).json({ message: 'Akses ditolak.' });
-    return;
-  }
+  if (!isSuperadmin(req)) { res.status(403).json({ message: 'Akses ditolak.' }); return; }
   const id = parseId(req.params.id);
   const plan = req.body?.plan;
   const until = req.body?.until;
-  if (!isPlan(plan)) {
-    res.status(422).json({ message: 'Paket tidak valid.' });
-    return;
-  }
+  if (!isPlan(plan)) { res.status(422).json({ message: 'Paket tidak valid.' }); return; }
   let untilDate: Date | null = null;
   if (until !== undefined && until !== null) {
     untilDate = typeof until === 'string' ? new Date(until) : new Date(NaN);
@@ -196,21 +172,23 @@ export async function setWorkspacePlan(req: AuthRequest, res: Response): Promise
       return;
     }
   }
-  if (id === null || !(await prisma.workspaces.findUnique({ where: { id } }))) {
-    res.status(404).json({ message: 'Workspace tidak ditemukan.' });
-    return;
-  }
-  const ws = await prisma.workspaces.update({ where: { id }, data: { plan, plan_until: plan === 'gratis' ? null : untilDate, rev: { increment: 1 } } });
-  broadcastSync(Number(id), { rev: Number(ws.rev), senderId: Number(req.user?.id ?? 0), applied: 0 });
-  res.json({ id: Number(id), plan, planUntil: ws.plan_until?.toISOString() ?? null });
+  const ws = id === null ? null : await prisma.workspaces.findUnique({ where: { id: id ?? -1 }, select: { id: true, name: true, slug: true } });
+  if (!ws) { res.status(404).json({ message: 'Workspace tidak ditemukan.' }); return; }
+  const code = plan === 'bisnis' ? 'business' : plan === 'gratis' ? 'free' : plan;
+  const row = await prisma.plans.findUnique({ where: { code: code as any }, select: { id: true } });
+  if (!row) { res.status(422).json({ message: 'Paket tidak ditemukan di katalog.' }); return; }
+
+  const updated = await prisma.workspaces.update({
+    where: { id: id ?? -1 },
+    data: { plan_id: row.id, plan_until: plan === 'gratis' ? null : untilDate, slug: ws.slug || slugify(ws.name), rev: { increment: 1 } },
+  });
+  broadcastSync(Number(id), { rev: Number(updated.rev), senderId: Number(req.user?.id ?? 0), applied: 0 });
+  res.json({ id: Number(id), plan, planUntil: updated.plan_until?.toISOString() ?? null });
 }
 
-/** Periksa (apply=false) atau hapus (apply=true) data contoh lama di semua workspace. Khusus superadmin. */
+/** Periksa (apply=false) atau hapus (apply=true) data contoh lama di semua workspace. */
 export async function demoCleanup(req: AuthRequest, res: Response): Promise<void> {
-  if (!isSuperadmin(req)) {
-    res.status(403).json({ message: 'Akses ditolak.' });
-    return;
-  }
+  if (!isSuperadmin(req)) { res.status(403).json({ message: 'Akses ditolak.' }); return; }
   const report = await cleanDemoData({ apply: req.body?.apply === true });
   if (report.applied) {
     for (const w of report.workspaces) {

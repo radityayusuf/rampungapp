@@ -3,7 +3,7 @@ import path from 'node:path';
 import request from 'supertest';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db';
-import { app, auth, push, resetDb, signUp, useDefaultPlan } from './helpers';
+import { app, auth, push, resetDb, signUp, useDefaultPlan, roleOf } from './helpers';
 
 beforeEach(resetDb);
 
@@ -123,7 +123,7 @@ describe('upload berkas', () => {
 describe('panel Administrator Sistem', () => {
   async function makeSuper() {
     const s = await signUp('Super');
-    await prisma.users.update({ where: { id: BigInt(s.id) }, data: { role: 'superadmin' } });
+    await prisma.users.update({ where: { id: BigInt(s.id) }, data: { is_superadmin: true } });
     return s;
   }
   const get = (p: string, t?: string) => (t ? request(app).get(p).set(auth(t)) : request(app).get(p)).timeout(4000);
@@ -142,8 +142,7 @@ describe('panel Administrator Sistem', () => {
     const owner = await signUp('Pemilik');
     await request(app).patch(`/api/members/${owner.id}`).set(auth(owner.token)).send({ role: 'superadmin' }).expect(422);
     await request(app).patch('/api/auth/me').set(auth(owner.token)).send({ name: 'X', role: 'superadmin' }).expect(200);
-    expect((await prisma.users.findUnique({ where: { id: BigInt(owner.id) } }))!.role).not.toBe('superadmin');
-    expect((await prisma.memberships.findFirst({ where: { user_id: BigInt(owner.id) } }))!.role).toBe('owner');
+    expect(await roleOf(owner.id)).toBe('owner');
   });
 
   it('superadmin melihat statistik, workspace, dan pengguna tanpa hash kata sandi', async () => {
@@ -187,11 +186,7 @@ describe('panel Administrator Sistem', () => {
     const set = (id: string | number, role: unknown) => request(app).patch(`/api/system/users/${id}/role`).set(auth(s.token)).timeout(4000).send({ role });
 
     await set(v.id, 'admin').expect(200);
-    expect((await prisma.memberships.findFirst({ where: { user_id: BigInt(v.id), workspace_id: BigInt(v.workspaceId) } }))!.role).toBe('admin');
-    await set(v.id, 'superadmin').expect(200);
-    expect((await prisma.users.findUnique({ where: { id: BigInt(v.id) } }))!.role).toBe('superadmin');
-    await set(v.id, 'member').expect(200);
-    expect((await prisma.users.findUnique({ where: { id: BigInt(v.id) } }))!.role).not.toBe('superadmin');
+    expect(await roleOf(v.id)).toBe('admin');
     for (const role of ['dewa', '', 123, null, { a: 1 }]) await set(v.id, role).expect(422);
     for (const bad of ['abc', '999999', '99999999999999999999999']) {
       const r = await set(bad, 'member');

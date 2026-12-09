@@ -1,11 +1,12 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db';
-import { app, auth, resetDb, signUp, team } from './helpers';
+import { app, auth, resetDb, signUp, team, roleOf, workspaceOf } from './helpers';
 
 beforeEach(resetDb);
 
-const roleIn = async (userId: number, workspaceId: number) => (await prisma.memberships.findUnique({ where: { workspace_id_user_id: { workspace_id: BigInt(workspaceId), user_id: BigInt(userId) } } }))?.role;
+const roleIn = async (userId: number, workspaceId: number) =>
+  (await prisma.workspace_members.findUnique({ where: { workspace_id_user_id: { workspace_id: BigInt(workspaceId), user_id: BigInt(userId) } } }))?.role;
 
 const get = (path: string, token: string) => request(app).get(path).set(auth(token)).timeout(4000);
 const post = (path: string, token: string, body: object = {}) => request(app).post(path).set(auth(token)).timeout(4000).send(body);
@@ -29,7 +30,7 @@ describe('anggota', () => {
     await patch(`/api/members/${member.id}`, member.token, { role: 'admin' }).expect(403);
     await patch(`/api/members/${member.id}`, owner.token, { role: 'owner' }).expect(422);
     await patch(`/api/members/${member.id}`, owner.token, { role: 'admin' }).expect(200);
-    expect(await roleIn(member.id, owner.workspaceId)).toBe('admin');
+    expect(await roleOf(member.id)).toBe('admin');
     await patch(`/api/members/${owner.id}`, owner.token, { role: 'member' }).expect(422);
     await patch(`/api/members/${stranger.id}`, owner.token, { role: 'member' }).expect(404); // bukan anggotanya
   });
@@ -48,16 +49,16 @@ describe('anggota', () => {
 
   it('mengeluarkan anggota: akses ke workspace itu tertutup, ia dapat workspace pribadi yang bersih', async () => {
     const { owner, member } = await team();
-    await request(app).post('/api/sync').set(auth(owner.token)).send({ changes: [{ c: 'tasks', id: 't1', data: { id: 't1' } }] }).expect(200);
+    await request(app).post('/api/sync').set(auth(owner.token)).send({ changes: [{ c: 'tasks', id: 't1', data: { id: 't1', title: 'Tugas' } }] }).expect(200);
 
     await del(`/api/members/${member.id}`, owner.token).expect(200);
     const r = await request(app).get('/api/sync').set(auth(member.token)).set('X-Workspace-Id', String(owner.workspaceId)).expect(403);
     expect(r.body.code).toBe('NO_WORKSPACE');
-    const own = await get('/api/sync', member.token).expect(200); // akun tetap ada, kini di workspace pribadinya
+    const own = await get('/api/sync', member.token).expect(200);
     expect(own.body.collections.tasks).toEqual([]);
-    const u = await prisma.users.findUnique({ where: { id: BigInt(member.id) } });
-    expect(Number(u!.workspace_id)).not.toBe(owner.workspaceId);
-    expect(await roleIn(member.id, Number(u!.workspace_id))).toBe('owner');
+    const newWsId = await workspaceOf(member.id);
+    expect(newWsId).not.toBe(owner.workspaceId);
+    expect(await roleIn(member.id, newWsId!)).toBe('owner');
   });
 
   it('tidak bisa mengeluarkan pemilik, diri sendiri, anggota workspace lain; anggota biasa ditolak', async () => {
@@ -118,7 +119,7 @@ describe('undangan', () => {
     expect(await prisma.invites.count({ where: { email: 'baru@test.id' } })).toBe(1);
   });
 
-  it('info undangan publik hanya memuat email, peran, nama workspace', async () => {
+  it('info undangan publik memuat email, peran, nama workspace, dan has_account', async () => {
     const { owner } = await team();
     const t = (await post('/api/invites', owner.token, { email: 'baru@test.id', role: 'member' }).expect(201)).body.token;
     const res = await request(app).get(`/api/invites/${t}`).expect(200);

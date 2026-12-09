@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Clock, Copy, Eye, EyeOff, Link2, MoreHorizontal, Paperclip, Play, Plus, Square, Trash2, UserCheck, X } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { go, href } from '../store/router';
+import { API_BASE } from '../lib/api';
 import type { Priority, TaskStatus } from '../types';
 import { Avatar, Empty, IssueTypeIcon, PriorityIcon, Progress } from '../components/ui';
 import { rememberViewed } from '../components/WorkItem';
@@ -246,7 +247,7 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-canvas text-arang-muted"><Paperclip size={15} /></span>
                     <div className="min-w-0 flex-1 leading-tight">
                       <div className="truncate text-[13px] font-semibold" title={a.name}>{a.name}</div>
-                      <div className="flex items-center gap-2 text-[11.5px] text-arang-muted">{a.size}{a.url && <a href={a.url.startsWith('http') ? a.url : `http://localhost:8000${a.url}`} target="_blank" rel="noreferrer" className="font-semibold">Unduh</a>}</div>
+                      <div className="flex items-center gap-2 text-[11.5px] text-arang-muted">{a.size}{a.url && <a href={a.url.startsWith('http') ? a.url : new URL(a.url, API_BASE).toString()} target="_blank" rel="noreferrer" className="font-semibold">Unduh</a>}</div>
                     </div>
                     <button type="button" aria-label={`Hapus lampiran ${a.name}`} onClick={() => deleteAttachment(t.id, a.id)} className="btn-icon h-7 w-7 border-0 bg-transparent text-arang-muted opacity-0 hover:text-danger group-hover:opacity-100"><Trash2 size={13} /></button>
                   </div>

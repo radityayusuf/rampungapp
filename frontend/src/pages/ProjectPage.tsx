@@ -561,7 +561,7 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
             <div className="mr-1 flex" aria-label="Anggota proyek">{p.memberIds.map((id, i) => <span key={id} style={{ marginLeft: i ? -6 : 0 }}><Avatar userId={id} size={30} ring /></span>)}</div>
             <button type="button" className="btn btn-outline btn-sm" onClick={handleExportCsv} title="Ekspor daftar tugas ke CSV/Excel"><Download size={14} />Ekspor CSV</button>
             <button type="button" className="btn btn-outline btn-sm" onClick={handleAiSummary}><Sparkles size={14} />Ringkas AI</button>
-            {workspace.plan !== 'gratis' && <button type="button" className="btn btn-outline btn-sm" onClick={() => setModal('automation')}><Zap size={14} />Otomasi · {automations.filter((a) => a.isActive).length}</button>}
+            {canManage && workspace.plan !== 'gratis' && <button type="button" className="btn btn-outline btn-sm" onClick={() => setModal('automation')}><Zap size={14} />Otomasi · {automations.filter((a) => a.isActive).length}</button>}
             {canManage && <button type="button" className="btn btn-outline btn-sm text-danger" onClick={() => setRemoving(true)}><Trash2 size={14} />Hapus proyek</button>}
             <button type="button" className="btn btn-primary btn-sm" onClick={() => openCreateTask({ projectId })}><Plus size={15} />Tugas baru</button>
           </div>

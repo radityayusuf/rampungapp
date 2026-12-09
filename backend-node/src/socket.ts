@@ -3,7 +3,7 @@ import { Server, Socket } from 'socket.io';
 import crypto from 'crypto';
 import { prisma } from './db';
 import { parseId } from './validation';
-import { defaultMembership, membershipOf } from './services/memberships';
+import { defaultMembership, membershipOf } from './services/membership';
 
 let io: Server | null = null;
 
@@ -36,14 +36,18 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]): Server
         where: { id: apiToken.user_id },
       });
 
-      const asked = parseId(socket.handshake.auth.workspaceId);
-      const member = !user ? null : asked !== null ? await membershipOf(prisma, asked, user.id) : await defaultMembership(user);
-      if (!user || !member) {
+      const asked = parseId(socket.handshake.auth?.workspaceId);
+      const membership = !user
+        ? null
+        : asked !== null
+          ? await membershipOf(prisma, asked, user.id)
+          : await defaultMembership(user);
+      if (!user || !membership) {
         return next(new Error('Authentication error: User or workspace not found'));
       }
 
       socket.data.userId = Number(user.id);
-      socket.data.workspaceId = Number(member.workspace_id);
+      socket.data.workspaceId = Number(membership.workspace_id);
       socket.data.name = user.name;
 
       next();

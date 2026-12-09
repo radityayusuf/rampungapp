@@ -1,11 +1,34 @@
 import { Response } from 'express';
 import { prisma } from '../db';
 import { LIMITS, PLAN_LABEL, Plan, atLeast, effectivePlan, isActiveProject, sanitizeModules } from './plans';
+import { activeProjects } from '../store/translate';
+
+const uiPlan = (code: string): Plan => {
+  if (code === 'pro') return 'pro';
+  if (code === 'business') return 'bisnis';
+  if (code === 'enterprise') return 'enterprise';
+  return 'gratis';
+};
+
+/** Ubah baris workspaces (relasi plan) menjadi kode paket UI yang efektif. */
+export function planCodeOf(ws: { plan: { code: string }; plan_until: Date | null }): Plan {
+  const stored = uiPlan(ws.plan.code);
+  return effectivePlan({ plan: stored, plan_until: ws.plan_until });
+}
 
 export async function planOf(wsId: bigint): Promise<{ plan: Plan; stored: string; until: Date | null; trialUsed: boolean }> {
-  const ws = await prisma.workspaces.findUnique({ where: { id: wsId }, select: { plan: true, plan_until: true, trial_used: true } });
+  const ws = await prisma.workspaces.findUnique({
+    where: { id: wsId },
+    select: {
+      plan: { select: { code: true } },
+      plan_until: true,
+      trial_used_at: true,
+    },
+  });
   if (!ws) return { plan: 'gratis', stored: 'gratis', until: null, trialUsed: false };
-  return { plan: effectivePlan(ws), stored: ws.plan, until: ws.plan_until, trialUsed: ws.trial_used };
+  const stored = uiPlan(ws.plan.code);
+  const plan = effectivePlan({ plan: stored, plan_until: ws.plan_until });
+  return { plan, stored, until: ws.plan_until, trialUsed: !!ws.trial_used_at };
 }
 
 /** Kirim 402 bila paket belum mencukupi. Mengembalikan true bila boleh lanjut. */
@@ -27,7 +50,7 @@ export function stampWorkspaceRecord(data: Record<string, unknown>, p: { plan: P
 }
 
 export async function memberCount(wsId: bigint) {
-  return prisma.memberships.count({ where: { workspace_id: wsId } });
+  return prisma.workspace_members.count({ where: { workspace_id: wsId } });
 }
 
 /** null bila boleh; pesan galat bila batas anggota paket terlampaui oleh `adding` orang lagi. */
@@ -36,23 +59,23 @@ export async function memberLimitError(wsId: bigint, adding: number, includePend
   const max = LIMITS[plan].members;
   if (max === null) return null;
   const members = await memberCount(wsId);
-  const pending = includePendingInvites ? await prisma.invites.count({ where: { workspace_id: wsId, accepted_at: null, ...(excludeEmail ? { NOT: { email: excludeEmail } } : {}) } }) : 0;
+  const pending = includePendingInvites
+    ? await prisma.invites.count({
+        where: {
+          workspace_id: wsId,
+          accepted_at: null,
+          expires_at: { gt: new Date() },
+          ...(excludeEmail ? { NOT: { email: excludeEmail } } : {}),
+        },
+      })
+    : 0;
   return members + pending + adding > max
     ? `Paket ${PLAN_LABEL[plan]} maksimal ${max} anggota (termasuk undangan yang belum diterima). Tingkatkan paket untuk menambah anggota.`
     : null;
 }
 
 export async function activeProjectCount(wsId: bigint) {
-  const rows = await prisma.records.findMany({ where: { workspace_id: wsId, collection: 'projects' }, select: { rid: true, data: true } });
-  const map = new Map<string, unknown>();
-  for (const r of rows) {
-    try {
-      map.set(r.rid, JSON.parse(r.data));
-    } catch {
-      // abaikan catatan rusak
-    }
-  }
-  return map;
+  return activeProjects(wsId);
 }
 
 export { isActiveProject };

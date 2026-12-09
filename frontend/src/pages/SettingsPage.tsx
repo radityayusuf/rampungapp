@@ -7,7 +7,7 @@ import { gbText, planOf, usePlanCatalog } from '../lib/plans';
 import { ApiError, api } from '../lib/api';
 import type { ApiInvite, ApiMember, Role } from '../lib/api';
 
-const ROLE_LABEL: Record<string, string> = { owner: 'Pemilik', admin: 'Admin', member: 'Anggota', client: 'Klien' };
+const ROLE_LABEL: Record<string, string> = { owner: 'Pemilik', admin: 'Admin', member: 'Anggota', client: 'Klien', superadmin: 'Superadmin' };
 const inviteLink = (t: string) => `${window.location.origin}/${href.gabung(t)}`;
 
 const fmtBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1).replace('.', ',')} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1).replace('.', ',')} MB` : `${(n / 1024 ** 3).toFixed(2).replace('.', ',')} GB`);
@@ -50,11 +50,11 @@ export const SettingsPage: React.FC = () => {
   const reload = useCallback(async () => {
     if (!server) return;
     try {
-      const [m, i] = await Promise.all([api.members(), isAdmin ? api.invites() : Promise.resolve({ invites: [] as ApiInvite[] })]);
+      const [m, i] = await Promise.all([api.members(), isOwner ? api.invites() : Promise.resolve({ invites: [] as ApiInvite[] })]);
       setMembers(m.members);
       setInvites(i.invites);
     } catch { /* tampil kosong jika server tidak terjangkau */ }
-  }, [server, isAdmin]);
+  }, [server, isOwner]);
   useEffect(() => { reload(); }, [reload]);
 
   const fail = (e: unknown) => notify('Gagal', e instanceof ApiError ? e.message : 'Terjadi kesalahan.');
@@ -124,10 +124,10 @@ export const SettingsPage: React.FC = () => {
                 <Avatar userId={u.id} size={36} />
                 <div className="min-w-0 flex-1 text-sm"><div className="font-bold">{u.name}{u.id === me.id && <span className="font-normal text-arang-muted"> (kamu)</span>}</div><div className="truncate text-arang-muted">{u.email || 'tanpa email'}</div></div>
                 {legacy && <Pill bg="#FDF3DC" fg="#6B4A00" className="font-bold">Tanpa akun</Pill>}
-                {real && isOwner && r !== 'owner' ? (
+                {real && isOwner && r !== 'owner' && r !== 'superadmin' ? (
                   <><label className="sr-only" htmlFor={`r-${u.id}`}>Peran {u.name}</label><select id={`r-${u.id}`} className="input input-sm w-auto" value={r} onChange={(e) => api.setRole(accId(u.id), e.target.value as 'admin' | 'member').then(() => { notify('Peran diperbarui', undefined, 'success'); reload(); }).catch(fail)}><option value="admin">Admin</option><option value="member">Anggota</option></select></>
-                ) : <Pill bg="#ECEEEA" fg="#3D4750" className="font-bold">{ROLE_LABEL[r]}</Pill>}
-                {isAdmin && u.id !== me.id && r !== 'owner' && (legacy || real) && (
+                ) : <Pill bg="#ECEEEA" fg="#3D4750" className="font-bold">{ROLE_LABEL[r] ?? r}</Pill>}
+                {isAdmin && u.id !== me.id && r !== 'owner' && r !== 'superadmin' && (legacy || real) && (
                   <button type="button" aria-label={`Keluarkan ${u.name}`} className="btn-icon" onClick={() => { if (!window.confirm(`Keluarkan ${u.name} dari workspace?`)) return; (legacy ? Promise.resolve() : api.removeMember(accId(u.id))).then(() => { removeMemberRecord(u.id); notify('Anggota dikeluarkan'); reload(); }).catch(fail); }}><Trash2 size={15} /></button>
                 )}
               </div>
@@ -135,7 +135,7 @@ export const SettingsPage: React.FC = () => {
           })}
         </div>
 
-        {server && isAdmin && (
+        {server && isOwner ? (
           <div className="flex flex-col gap-3 rounded-xl bg-canvas p-4">
             <h3 className="m-0 text-sm font-bold">Undang anggota baru</h3>
             <form onSubmit={sendInvite} className="flex flex-wrap items-end gap-3">
@@ -160,7 +160,9 @@ export const SettingsPage: React.FC = () => {
               </div>
             )}
           </div>
-        )}
+        ) : server && isAdmin ? (
+          <span className="text-[13px] text-arang-muted">Hanya pemilik workspace yang bisa mengundang anggota baru.</span>
+        ) : null}
         {!server && <span className="text-[13px] text-arang-muted">Undangan anggota hanya tersedia setelah masuk dengan akun.</span>}
       </section>
 

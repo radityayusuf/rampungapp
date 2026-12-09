@@ -2,9 +2,16 @@ import { Response } from 'express';
 import { prisma } from '../db';
 import { AuthRequest } from '../types';
 import { parseId, parseName } from '../validation';
-import { effectivePlan } from '../services/plans';
+import { planCodeOf } from '../services/workspacePlan';
 import { bumpRev } from '../services/rev';
-import { MAX_OWNED_WORKSPACES, createWorkspace, effectiveRole, leaveWorkspace, membershipOf, workspacesOf } from '../services/memberships';
+import {
+  MAX_OWNED_WORKSPACES,
+  createUserWorkspace,
+  effectiveRole,
+  leaveWorkspace,
+  membershipOf,
+  workspacesOf,
+} from '../services/membership';
 
 async function list(req: AuthRequest) {
   const user = req.user!;
@@ -12,11 +19,11 @@ async function list(req: AuthRequest) {
   return rows.map(({ workspace: w, role, members }) => ({
     id: Number(w.id),
     name: w.name,
-    role: effectiveRole({ ...user, role: user.platform_role }, role),
-    plan: effectivePlan(w),
+    role: effectiveRole(user, role),
+    plan: planCodeOf(w),
     members,
     current: w.id === BigInt(user.workspace_id!),
-    isDefault: w.id === user.workspace_id,
+    isDefault: w.id === user.default_workspace_id,
   }));
 }
 
@@ -33,12 +40,12 @@ export async function createWorkspaceCtrl(req: AuthRequest, res: Response): Prom
     res.status(422).json({ message: 'Nama workspace harus diisi (maksimal 100 karakter).' });
     return;
   }
-  const owned = await prisma.memberships.count({ where: { user_id: user.id, role: 'owner' } });
+  const owned = await prisma.workspace_members.count({ where: { user_id: user.id, role: 'owner' } });
   if (owned >= MAX_OWNED_WORKSPACES) {
     res.status(422).json({ message: `Satu akun maksimal memiliki ${MAX_OWNED_WORKSPACES} workspace.` });
     return;
   }
-  const ws = await prisma.$transaction((tx) => createWorkspace(tx, user.id, name.trim()));
+  const ws = await prisma.$transaction((tx) => createUserWorkspace(tx, user.id, name.trim()));
   res.status(201).json({ workspace: { id: Number(ws.id), name: ws.name } });
 }
 
@@ -50,7 +57,7 @@ export async function setDefaultWorkspace(req: AuthRequest, res: Response): Prom
     res.status(404).json({ message: 'Workspace tidak ditemukan.' });
     return;
   }
-  await prisma.users.update({ where: { id: user.id }, data: { workspace_id: id } });
+  await prisma.users.update({ where: { id: user.id }, data: { default_workspace_id: id } });
   res.json({ ok: true });
 }
 
@@ -70,5 +77,5 @@ export async function leaveWorkspaceCtrl(req: AuthRequest, res: Response): Promi
   await leaveWorkspace(user.id, m.workspace_id);
   await bumpRev(m.workspace_id);
   const fresh = await prisma.users.findUniqueOrThrow({ where: { id: user.id } });
-  res.json({ ok: true, defaultWorkspaceId: fresh.workspace_id ? Number(fresh.workspace_id) : null });
+  res.json({ ok: true, defaultWorkspaceId: fresh.default_workspace_id ? Number(fresh.default_workspace_id) : null });
 }

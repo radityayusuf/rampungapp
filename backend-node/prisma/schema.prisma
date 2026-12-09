@@ -1,3 +1,8 @@
+// Skema database Rampung — mengikuti skema_database.md (versi 2.0 PRD).
+// Nama model Prisma yang lowercase (users, invites, api_tokens, uploads, payments)
+// adalah alias kode yang dipetakan via @@map ke nama tabel resmi di dokumen.
+// Kolom yang namanya berbeda dengan kode juga dipetakan via @map.
+
 generator client {
   provider = "prisma-client-js"
 }
@@ -7,217 +12,1072 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model api_tokens {
-  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  user_id      BigInt    @db.UnsignedBigInt
-  token_hash   String    @unique(map: "api_tokens_token_hash_unique") @db.VarChar(64)
-  last_used_at DateTime? @db.Timestamp(0)
-  created_at   DateTime? @db.Timestamp(0)
-  updated_at   DateTime? @db.Timestamp(0)
-  name         String?   @db.VarChar(60)
-
-  @@index([user_id], map: "api_tokens_user_id_index")
+enum Role {
+  owner
+  admin
+  member
 }
 
-model cache {
-  key        String @id @db.VarChar(255)
-  value      String @db.MediumText
-  expiration BigInt
-
-  @@index([expiration], map: "cache_expiration_index")
+enum InviteRole {
+  admin
+  member
 }
 
-model cache_locks {
-  key        String @id @db.VarChar(255)
-  owner      String @db.VarChar(255)
-  expiration BigInt
-
-  @@index([expiration], map: "cache_locks_expiration_index")
+enum ProjectStatus {
+  active
+  archived
+  completed
+  on_hold
 }
 
-model failed_jobs {
-  id         BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
-  uuid       String   @unique(map: "failed_jobs_uuid_unique") @db.VarChar(255)
-  connection String   @db.VarChar(255)
-  queue      String   @db.VarChar(255)
-  payload    String   @db.LongText
-  exception  String   @db.LongText
-  failed_at  DateTime @default(now()) @db.Timestamp(0)
-
-  @@index([connection, queue, failed_at], map: "failed_jobs_connection_queue_failed_at_index")
+enum ProjectMemberRole {
+  manager
+  member
 }
 
-model invites {
-  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  workspace_id BigInt    @db.UnsignedBigInt
-  email        String    @db.VarChar(190)
-  role         String    @default("member") @db.VarChar(16)
-  token        String    @unique(map: "invites_token_unique") @db.VarChar(40)
-  invited_by   BigInt?   @db.UnsignedBigInt
-  accepted_at  DateTime? @db.Timestamp(0)
-  created_at   DateTime? @db.Timestamp(0)
-  updated_at   DateTime? @db.Timestamp(0)
-
-  @@index([workspace_id], map: "invites_workspace_id_index")
+enum ProjectViewType {
+  kanban
+  list
+  calendar
+  timeline
+  table
+  docs
 }
 
-model job_batches {
-  id             String  @id @db.VarChar(255)
-  name           String  @db.VarChar(255)
-  total_jobs     Int
-  pending_jobs   Int
-  failed_jobs    Int
-  failed_job_ids String  @db.LongText
-  options        String? @db.MediumText
-  cancelled_at   Int?
-  created_at     Int
-  finished_at    Int?
+enum TaskPriority {
+  low
+  medium
+  high
+  urgent
 }
 
-model jobs {
-  id           BigInt @id @default(autoincrement()) @db.UnsignedBigInt
-  queue        String @db.VarChar(255)
-  payload      String @db.LongText
-  attempts     Int    @db.UnsignedSmallInt
-  reserved_at  Int?   @db.UnsignedInt
-  available_at Int    @db.UnsignedInt
-  created_at   Int    @db.UnsignedInt
-
-  @@index([queue], map: "jobs_queue_index")
+enum ClientStatus {
+  active
+  inactive
+  lead
 }
 
-model migrations {
-  id        Int    @id @default(autoincrement()) @db.UnsignedInt
-  migration String @db.VarChar(255)
-  batch     Int
+enum DealStatus {
+  open
+  won
+  lost
 }
 
-model password_reset_tokens {
-  email      String    @id @db.VarChar(255)
-  token      String    @db.VarChar(255)
-  created_at DateTime? @db.Timestamp(0)
+enum InvoiceStatus {
+  draft
+  sent
+  paid
+  overdue
+  void
 }
 
-model records {
-  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  workspace_id BigInt    @db.UnsignedBigInt
-  collection   String    @db.VarChar(32)
-  rid          String    @db.VarChar(100)
-  data         String    @db.LongText
-  created_at   DateTime? @db.Timestamp(0)
-  updated_at   DateTime? @db.Timestamp(0)
-
-  @@unique([workspace_id, collection, rid], map: "records_workspace_id_collection_rid_unique")
-  @@index([workspace_id], map: "records_workspace_id_index")
+enum LeaveStatus {
+  pending
+  approved
+  rejected
 }
 
-model sessions {
-  id            String  @id @db.VarChar(255)
-  user_id       BigInt? @db.UnsignedBigInt
-  ip_address    String? @db.VarChar(45)
-  user_agent    String? @db.Text
-  payload       String  @db.LongText
-  last_activity Int
-
-  @@index([last_activity], map: "sessions_last_activity_index")
-  @@index([user_id], map: "sessions_user_id_index")
+enum EmployeeStatus {
+  active
+  inactive
 }
+
+enum BillingCycle {
+  monthly
+  yearly
+}
+
+enum OrderStatus {
+  pending
+  submitted
+  approved
+  paid
+  rejected
+  expired
+}
+
+enum PlanCode {
+  free
+  pro
+  business
+  enterprise
+}
+
+enum ModuleCode {
+  time_tracking
+  crm
+  finance
+  hr
+}
+
+// ─── 1. Identitas & Workspace ───────────────────────────────────────────────
 
 model users {
-  id                BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  workspace_id      BigInt?   @db.UnsignedBigInt
-  role              String    @default("member") @db.VarChar(16)
-  name              String    @db.VarChar(255)
-  email             String    @unique(map: "users_email_unique") @db.VarChar(255)
-  email_verified_at DateTime? @db.Timestamp(0)
-  password          String    @db.VarChar(255)
-  remember_token    String?   @db.VarChar(100)
-  created_at        DateTime? @default(now()) @db.Timestamp(0)
-  updated_at        DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+  id                   BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  name                 String    @db.VarChar(120)
+  email                String    @unique @db.VarChar(190)
+  password             String    @map("password_hash") @db.VarChar(255)
+  google_id            String?   @unique @db.VarChar(190)
+  email_verified_at    DateTime? @db.Timestamp(0)
+  is_superadmin        Boolean   @default(false) @db.TinyInt
+  last_login_at        DateTime? @db.Timestamp(0)
+  phone                String?   @db.VarChar(40)
+  title                String?   @db.VarChar(120)
+  avatar_color         String?   @db.VarChar(20)
+  avatar_url           String?   @db.VarChar(500)
+  default_workspace_id BigInt?   @db.UnsignedBigInt
+  created_at           DateTime? @default(now()) @db.Timestamp(0)
+  updated_at           DateTime? @default(now()) @updatedAt @db.Timestamp(0)
 
-  @@index([workspace_id], map: "users_workspace_id_index")
+  memberships workspace_members[]
+  owned_workspaces workspaces[] @relation("WorkspaceOwner")
+  tokens api_tokens[]
+  leaves leave_requests[]
+  time_entries time_entries[]
+  audit_logs audit_logs[]
+  notifications notifications[] @relation("NotificationUser")
+  acted_notifications notifications[] @relation("NotificationActor")
+  @@index([is_superadmin], map: "users_is_superadmin_index")
+  @@map("users")
+}
+
+model plans {
+  id                  BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  code                PlanCode @unique
+  name                String   @db.VarChar(80)
+  price_monthly       Decimal  @default(0) @db.Decimal(15, 2)
+  price_yearly        Decimal  @default(0) @db.Decimal(15, 2)
+  max_members         Int?     @db.UnsignedInt
+  max_active_projects Int?     @db.UnsignedInt
+  storage_bytes       BigInt?  @db.UnsignedBigInt
+  max_modules         Int      @default(0) @db.UnsignedInt
+  features_json       String?  @db.Text
+  is_active           Boolean  @default(true) @db.TinyInt
+  trial_days          Int      @default(0)
+  pro_modules         Int      @default(0)
+  created_at          DateTime? @default(now()) @db.Timestamp(0)
+  updated_at          DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspaces workspaces[]
+  modules plan_modules[]
+  price_history plan_price_history[]
+  orders payments[]
+  @@index([is_active], map: "plans_is_active_index")
+  @@map("plans")
 }
 
 model workspaces {
-  id         BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  name       String    @db.VarChar(255)
-  owner_id   BigInt?   @db.UnsignedBigInt
+  id                   BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  name                 String    @db.VarChar(150)
+  slug                 String    @unique @db.VarChar(150)
+  owner_id             BigInt    @db.UnsignedBigInt
+  plan_id              BigInt    @db.UnsignedBigInt
+  plan_until           DateTime? @map("plan_expires_at") @db.Timestamp(0)
+  trial_used_at        DateTime? @db.Timestamp(0)
+  rev                  BigInt    @default(0) @db.UnsignedBigInt
+  storage_used_bytes   BigInt    @default(0) @db.UnsignedBigInt
+  whatsapp_number      String?   @db.VarChar(40)
+  whatsapp_connected   Boolean   @default(false) @db.TinyInt
+  created_at           DateTime? @default(now()) @db.Timestamp(0)
+  updated_at           DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+  deleted_at           DateTime? @db.Timestamp(0)
+
+  owner users @relation("WorkspaceOwner", fields: [owner_id], references: [id], onDelete: Restrict)
+  plan plans @relation(fields: [plan_id], references: [id], onDelete: Restrict)
+  members workspace_members[]
+  member_snapshots member_snapshots[]
+  invitations invites[]
+  projects projects[]
+  templates project_templates[]
+  tasks tasks[]
+  comments task_comments[]
+  labels task_labels[]
+  attachments uploads[]
+  automations automation_rules[]
+  automation_runs automation_runs[]
+  notifications notifications[]
+  time_entries time_entries[]
+  rates workspace_rates[]
+  clients clients[]
+  deals deals[]
+  invoices invoices[]
+  expenses expenses[]
+  budgets budgets[]
+  company_profile company_profiles[]
+  employees employees[]
+  leaves leave_requests[]
+  modules workspace_modules[]
+  orders payments[]
+  webhooks webhook_endpoints[]
+  integration_logs integration_logs[]
+  audit_logs audit_logs[]
+  spaces spaces[]
+  attendances attendances[]
+
+  @@index([owner_id], map: "workspaces_owner_id_index")
+  @@index([plan_id], map: "workspaces_plan_id_index")
+  @@map("workspaces")
+}
+
+model workspace_members {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  user_id      BigInt    @db.UnsignedBigInt
+  role         Role      @default(member)
+  joined_at    DateTime? @db.Timestamp(0)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  user users @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  @@unique([workspace_id, user_id], map: "workspace_members_workspace_id_user_id_unique")
+  @@index([workspace_id, role], map: "workspace_members_workspace_id_role_index")
+  @@map("workspace_members")
+}
+
+model invites {
+  // Nama model "invites" dipertahankan sebagai alias; tabel resminya workspace_invitations.
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  email        String    @db.VarChar(190)
+  role         InviteRole @default(member)
+  token        String    @unique @db.VarChar(64)
+  invited_by   BigInt?   @db.UnsignedBigInt
+  expires_at   DateTime  @db.Timestamp(0)
+  accepted_at  DateTime? @db.Timestamp(0)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  @@index([workspace_id], map: "workspace_invitations_workspace_id_index")
+  @@index([email], map: "workspace_invitations_email_index")
+  @@map("workspace_invitations")
+}
+
+model api_tokens {
+  // Alias untuk personal_access_tokens. name = null berarti sesi perangkat.
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  user_id      BigInt    @db.UnsignedBigInt
+  name         String?   @db.VarChar(120)
+  token_hash   String    @unique @db.VarChar(255)
+  last_used_at DateTime? @db.Timestamp(0)
+  expires_at   DateTime? @db.Timestamp(0)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  user users @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  @@index([user_id], map: "personal_access_tokens_user_id_index")
+  @@map("personal_access_tokens")
+}
+
+model member_snapshots {
+  // Perluasan: anggota non-numerik (mis. data contoh usr-dimas). Disimpan relasional.
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  rid          String    @db.VarChar(100)
+  name         String    @db.VarChar(120)
+  email        String?   @db.VarChar(190)
+  role         String    @default("member") @db.VarChar(30)
+  phone        String?   @db.VarChar(40)
+  title        String?   @db.VarChar(120)
+  color        String?   @db.VarChar(20)
+  avatar_url   String?   @db.VarChar(500)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  @@unique([workspace_id, rid], map: "member_snapshots_workspace_id_rid_unique")
+  @@map("member_snapshots")
+}
+
+model password_reset_tokens {
+  email      String    @id @db.VarChar(190)
+  token      String    @map("token_hash") @db.VarChar(255)
   created_at DateTime? @default(now()) @db.Timestamp(0)
-  updated_at DateTime? @default(now()) @updatedAt @db.Timestamp(0)
-  rev        BigInt    @default(0) @db.UnsignedBigInt
-  /// Paket yang DIBAYAR (sumber kebenaran; tidak bisa diubah klien lewat sinkronisasi).
-  plan       String    @default("gratis") @db.VarChar(16)
-  /// Paket berbayar berlaku sampai waktu ini; setelahnya otomatis kembali ke Gratis. null = tanpa batas (Enterprise/Gratis).
-  plan_until DateTime? @db.Timestamp(0)
-  /// Uji coba Pro 14 hari hanya sekali per workspace.
-  trial_used Boolean   @default(false)
+  expires_at DateTime  @db.Timestamp(0)
+  used_at    DateTime? @db.Timestamp(0)
+
+  @@index([expires_at], map: "password_reset_tokens_expires_at_index")
+  @@map("password_reset_tokens")
+}
+
+// ─── 2. Proyek & Tugas ───────────────────────────────────────────────────────
+
+model project_templates {
+  id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id  BigInt    @db.UnsignedBigInt
+  name          String    @db.VarChar(150)
+  structure_json String   @db.Text
+  created_by    BigInt?   @db.UnsignedBigInt
+  created_at    DateTime? @default(now()) @db.Timestamp(0)
+  updated_at    DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  projects projects[]
+  @@index([workspace_id], map: "project_templates_workspace_id_index")
+  @@map("project_templates")
+}
+
+model projects {
+  id                    BigInt        @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id          BigInt        @db.UnsignedBigInt
+  space_id              BigInt?       @db.UnsignedBigInt
+  name                  String        @db.VarChar(200)
+  short_name            String?       @map("short_name") @db.VarChar(80)
+  description           String?       @db.Text
+  status                ProjectStatus @default(active)
+  owner_id              BigInt?       @db.UnsignedBigInt
+  start_date            String?       @map("start_date") @db.VarChar(10)
+  due_date              String?       @map("due_date") @db.VarChar(10)
+  template_id           BigInt?       @db.UnsignedBigInt
+  budget                Decimal       @default(0) @db.Decimal(15, 2)
+  docs_content          String?       @map("docs_content") @db.LongText
+  client_id             String?       @map("client_id") @db.VarChar(100)
+  portal_token          String?       @map("portal_token") @db.VarChar(64)
+  client_portal_enabled Boolean       @default(false) @map("client_portal_enabled") @db.TinyInt
+  rid                   String?       @db.VarChar(100)
+  created_at            DateTime?     @default(now()) @db.Timestamp(0)
+  updated_at            DateTime?     @default(now()) @updatedAt @db.Timestamp(0)
+  deleted_at            DateTime?     @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  space spaces? @relation(fields: [space_id], references: [id], onDelete: SetNull)
+  template project_templates? @relation(fields: [template_id], references: [id], onDelete: SetNull)
+  members project_members[]
+  views project_views[]
+  tasks tasks[]
+  attachments uploads[]
+  time_entries time_entries[]
+  expenses expenses[]
+  budgets budgets[]
+  automations automation_rules[]
+  invoices invoices[]
+
+  @@index([workspace_id], map: "projects_workspace_id_index")
+  @@index([workspace_id, status], map: "projects_workspace_id_status_index")
+  @@index([space_id], map: "projects_space_id_index")
+  @@index([portal_token], map: "projects_portal_token_index")
+  @@map("projects")
+}
+
+model project_members {
+  id          BigInt            @id @default(autoincrement()) @db.UnsignedBigInt
+  project_id  BigInt            @db.UnsignedBigInt
+  user_id     BigInt            @db.UnsignedBigInt
+  role        ProjectMemberRole @default(member)
+  created_at  DateTime?         @default(now()) @db.Timestamp(0)
+  updated_at  DateTime?         @default(now()) @updatedAt @db.Timestamp(0)
+
+  project projects @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  @@unique([project_id, user_id], map: "project_members_project_id_user_id_unique")
+  @@map("project_members")
+}
+
+model project_views {
+  id          BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  project_id  BigInt          @db.UnsignedBigInt
+  type        ProjectViewType
+  config_json String?         @db.Text
+  position    Int             @default(0) @db.UnsignedInt
+  created_at  DateTime?       @default(now()) @db.Timestamp(0)
+  updated_at  DateTime?       @default(now()) @updatedAt @db.Timestamp(0)
+
+  project projects @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  @@index([project_id], map: "project_views_project_id_index")
+  @@map("project_views")
+}
+
+model spaces {
+  // Perluasan: grup proyek pada sidebar UI (tidak ada di dokumen).
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  name         String    @db.VarChar(150)
+  description  String?   @db.Text
+  rid          String?   @db.VarChar(100)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+  deleted_at   DateTime? @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  projects projects[]
+  @@index([workspace_id], map: "spaces_workspace_id_index")
+  @@index([rid], map: "spaces_rid_index")
+  @@map("spaces")
+}
+
+model tasks {
+  id              BigInt       @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id    BigInt       @db.UnsignedBigInt
+  project_id      BigInt?      @db.UnsignedBigInt
+  parent_task_id  BigInt?      @db.UnsignedBigInt
+  title           String       @db.VarChar(255)
+  description     String?      @db.Text
+  status          String       @default("todo") @db.VarChar(50)
+  priority        TaskPriority @default(medium)
+  assignee_id     BigInt?      @db.UnsignedBigInt
+  due_date        String?      @db.VarChar(10)
+  position        Int          @default(0) @db.UnsignedInt
+  completed_at    DateTime?    @db.Timestamp(0)
+  num             Int?         @db.UnsignedInt
+  label           String?      @db.VarChar(80)
+  start_date      String?      @db.VarChar(10)
+  estimated_hours Decimal?     @db.Decimal(12, 2)
+  is_milestone    Boolean      @default(false) @db.TinyInt
+  created_by      BigInt?      @db.UnsignedBigInt
+  rid             String?      @db.VarChar(100)
+  created_at      DateTime?    @default(now()) @db.Timestamp(0)
+  updated_at      DateTime?    @default(now()) @updatedAt @db.Timestamp(0)
+  deleted_at      DateTime?    @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  project projects? @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  parent tasks? @relation("TaskSubtasks", fields: [parent_task_id], references: [id], onDelete: Cascade)
+  subtasks tasks[] @relation("TaskSubtasks")
+  comments task_comments[]
+  attachments uploads[]
+  dependencies task_dependencies[] @relation("TaskDependsOn")
+  depended_by task_dependencies[] @relation("TaskDependedBy")
+  time_entries time_entries[]
+  watchers task_watchers[]
+  notifications notifications[]
+  label_pivot task_label_pivot[]
+
+  @@index([workspace_id], map: "tasks_workspace_id_index")
+  @@index([project_id], map: "tasks_project_id_index")
+  @@index([parent_task_id], map: "tasks_parent_task_id_index")
+  @@index([assignee_id], map: "tasks_assignee_id_index")
+  @@index([project_id, status], map: "tasks_project_id_status_index")
+  @@index([due_date], map: "tasks_due_date_index")
+  @@map("tasks")
+}
+
+model task_labels {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  name         String    @db.VarChar(80)
+  color        String?   @db.VarChar(20)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  pivot task_label_pivot[]
+  @@unique([workspace_id, name], map: "task_labels_workspace_id_name_unique")
+  @@map("task_labels")
+}
+
+model task_label_pivot {
+  task_id  BigInt @db.UnsignedBigInt
+  label_id BigInt @db.UnsignedBigInt
+
+  task  tasks       @relation(fields: [task_id], references: [id], onDelete: Cascade)
+  label task_labels @relation(fields: [label_id], references: [id], onDelete: Cascade)
+  @@id([task_id, label_id])
+  @@index([label_id], map: "task_label_pivot_label_id_index")
+  @@map("task_label_pivot")
+}
+
+model task_watchers {
+  // Perluasan: watchers pada tugas (field watcherIds di UI).
+  task_id BigInt @db.UnsignedBigInt
+  user_id BigInt @db.UnsignedBigInt
+
+  task tasks @relation(fields: [task_id], references: [id], onDelete: Cascade)
+  @@id([task_id, user_id])
+  @@map("task_watchers")
+}
+
+model task_dependencies {
+  id                 BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  task_id            BigInt    @db.UnsignedBigInt
+  depends_on_task_id BigInt    @db.UnsignedBigInt
+  created_at         DateTime? @default(now()) @db.Timestamp(0)
+
+  task tasks @relation("TaskDependsOn", fields: [task_id], references: [id], onDelete: Cascade)
+  depends_on tasks @relation("TaskDependedBy", fields: [depends_on_task_id], references: [id], onDelete: Cascade)
+  @@unique([task_id, depends_on_task_id], map: "task_dependencies_task_id_depends_on_task_id_unique")
+  @@map("task_dependencies")
+}
+
+model task_comments {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  task_id      BigInt?   @db.UnsignedBigInt
+  user_id      BigInt    @db.UnsignedBigInt
+  body         String    @db.Text
+  rid          String?   @db.VarChar(100)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+  deleted_at   DateTime? @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  task tasks? @relation(fields: [task_id], references: [id], onDelete: Cascade)
+  mentions comment_mentions[]
+  @@index([task_id], map: "task_comments_task_id_index")
+  @@map("task_comments")
+}
+
+model comment_mentions {
+  id                BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  comment_id        BigInt    @db.UnsignedBigInt
+  mentioned_user_id BigInt    @db.UnsignedBigInt
+  created_at        DateTime? @default(now()) @db.Timestamp(0)
+
+  comment task_comments @relation(fields: [comment_id], references: [id], onDelete: Cascade)
+  @@unique([comment_id, mentioned_user_id], map: "comment_mentions_comment_id_mentioned_user_id_unique")
+  @@map("comment_mentions")
 }
 
 model uploads {
+  // Alias untuk task_attachments. task_id/project_id boleh null (lampiran umum workspace).
   id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
   workspace_id  BigInt    @db.UnsignedBigInt
-  original_name String    @db.VarChar(255)
-  stored_name   String    @db.VarChar(255)
-  mime_type     String    @db.VarChar(100)
-  size          BigInt    @db.UnsignedBigInt
-  uploaded_by   BigInt    @db.UnsignedBigInt
+  task_id       BigInt?   @db.UnsignedBigInt
+  project_id    BigInt?   @db.UnsignedBigInt
+  uploaded_by   BigInt?   @db.UnsignedBigInt
+  original_name String    @map("file_name") @db.VarChar(255)
+  stored_name   String    @map("storage_path") @db.VarChar(500)
+  mime_type     String    @map("mime") @db.VarChar(120)
+  size          BigInt    @map("size_bytes") @db.UnsignedBigInt
   created_at    DateTime? @default(now()) @db.Timestamp(0)
+  updated_at    DateTime? @default(now()) @updatedAt @db.Timestamp(0)
 
-  @@index([workspace_id], map: "uploads_workspace_id_index")
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  task tasks? @relation(fields: [task_id], references: [id], onDelete: Cascade)
+  project projects? @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  @@index([workspace_id], map: "task_attachments_workspace_id_index")
+  @@index([task_id], map: "task_attachments_task_id_index")
+  @@index([project_id], map: "task_attachments_project_id_index")
+  @@map("task_attachments")
 }
 
-/// Pembayaran QRIS lewat Midtrans. Satu baris = satu percobaan bayar untuk satu invoice.
-model payments {
+model automation_rules {
+  id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id  BigInt    @db.UnsignedBigInt
+  project_id    BigInt?   @db.UnsignedBigInt
+  trigger_type  String    @db.VarChar(80)
+  condition_json String?  @db.Text
+  action_json   String    @db.Text
+  is_active     Boolean   @default(true) @db.TinyInt
+  created_by    BigInt?   @db.UnsignedBigInt
+  name          String?   @db.VarChar(150)
+  run_count     Int       @default(0)
+  rid           String?   @db.VarChar(100)
+  created_at    DateTime? @default(now()) @db.Timestamp(0)
+  updated_at    DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  project projects? @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  @@index([workspace_id], map: "automation_rules_workspace_id_index")
+  @@map("automation_rules")
+}
+
+model automation_runs {
+  // Perluasan: penanda dedupe otomasi "tenggat besok" (30 hari retensi).
   id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
   workspace_id BigInt    @db.UnsignedBigInt
-  invoice_rid  String    @db.VarChar(100)
-  order_id     String    @unique(map: "payments_order_id_unique") @db.VarChar(50)
-  amount       BigInt    @db.UnsignedBigInt
-  status       String    @default("pending") @db.VarChar(16) // pending (menunggu transfer) | submitted (bukti diunggah) | paid | rejected | expired
-  /// invoice = pembayaran invoice klien; plan = pembelian/perpanjangan paket Rampung
-  kind         String    @default("invoice") @db.VarChar(16)
-  /// Rincian pembelian paket (JSON): plan, period, seats, months
-  meta         String?   @db.Text
-  provider_tx  String?   @db.VarChar(100)
-  qr_string    String?   @db.Text
-  /// Nominal paket sebelum kode unik; amount = base_amount + unique_code
-  base_amount  BigInt?   @db.UnsignedBigInt
-  unique_code  Int?
-  /// Bukti transfer (berkas di uploads/proofs) dan waktu pengajuan
-  proof_file   String?   @db.VarChar(100)
-  proof_name   String?   @db.VarChar(255)
-  submitted_at DateTime? @db.Timestamp(0)
-  /// Hasil verifikasi superadmin
-  reviewed_by  BigInt?   @db.UnsignedBigInt
-  reviewed_at  DateTime? @db.Timestamp(0)
-  review_note  String?   @db.VarChar(500)
-  expires_at   DateTime? @db.Timestamp(0)
-  paid_at      DateTime? @db.Timestamp(0)
+  run_key      String    @unique @db.VarChar(64)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  @@index([created_at], map: "automation_runs_created_at_index")
+  @@map("automation_runs")
+}
+
+// ─── 3. Notifikasi ───────────────────────────────────────────────────────────
+
+model notifications {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  user_id      BigInt    @db.UnsignedBigInt
+  actor_id     BigInt?   @db.UnsignedBigInt
+  type         String    @db.VarChar(80)
+  object_type  String?   @db.VarChar(80)
+  object_id    BigInt?   @db.UnsignedBigInt
+  task_rid     String?   @db.VarChar(100)
+  message      String    @db.Text
+  read_at      DateTime? @db.Timestamp(0)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  rid          String?   @db.VarChar(100)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  user  users  @relation("NotificationUser", fields: [user_id], references: [id], onDelete: Cascade)
+  actor users? @relation("NotificationActor", fields: [actor_id], references: [id], onDelete: SetNull)
+  task tasks? @relation(fields: [object_id], references: [id], onDelete: Cascade)
+  @@index([user_id, read_at], map: "notifications_user_id_read_at_index")
+  @@index([object_type, object_id], map: "notifications_object_type_object_id_index")
+  @@index([rid], map: "notifications_rid_index")
+  @@map("notifications")
+}
+
+// ─── 4. Modul Bisnis ─────────────────────────────────────────────────────────
+
+model time_entries {
+  id                  BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id        BigInt    @db.UnsignedBigInt
+  task_id             BigInt?   @db.UnsignedBigInt
+  project_id          BigInt?   @db.UnsignedBigInt
+  user_id             BigInt    @db.UnsignedBigInt
+  started_at          DateTime  @db.Timestamp(0)
+  ended_at            DateTime? @db.Timestamp(0)
+  duration_seconds    Int       @default(0) @db.UnsignedInt
+  note                String?   @db.Text
+  hourly_rate_snapshot Decimal? @db.Decimal(15, 2)
+  billable            Boolean   @default(true) @db.TinyInt
+  task_title_snapshot String?   @map("task_title_snapshot") @db.VarChar(255)
+  rid                 String?   @db.VarChar(100)
+  created_at          DateTime? @default(now()) @db.Timestamp(0)
+  updated_at          DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  task tasks? @relation(fields: [task_id], references: [id], onDelete: SetNull)
+  project projects? @relation(fields: [project_id], references: [id], onDelete: SetNull)
+  user users @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  @@index([workspace_id, user_id, started_at], map: "time_entries_workspace_id_user_id_started_at_index")
+  @@map("time_entries")
+}
+
+model workspace_rates {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  user_id      BigInt?   @db.UnsignedBigInt
+  hourly_rate  Decimal   @db.Decimal(15, 2)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  @@unique([workspace_id, user_id], map: "workspace_rates_workspace_id_user_id_unique")
+  @@map("workspace_rates")
+}
+
+model clients {
+  id               BigInt      @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id     BigInt      @db.UnsignedBigInt
+  company_name     String      @db.VarChar(200)
+  contact_name     String?     @db.VarChar(150)
+  email            String?     @db.VarChar(190)
+  phone            String?     @db.VarChar(40)
+  status           ClientStatus @default(lead)
+  total_deal_value Decimal     @default(0) @db.Decimal(15, 2)
+  created_by       BigInt?     @db.UnsignedBigInt
+  rid              String?     @db.VarChar(100)
+  created_at       DateTime?   @default(now()) @db.Timestamp(0)
+  updated_at       DateTime?   @default(now()) @updatedAt @db.Timestamp(0)
+  deleted_at       DateTime?   @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  deals deals[]
+  invoices invoices[]
+  @@index([workspace_id, status], map: "clients_workspace_id_status_index")
+  @@map("clients")
+}
+
+model deals {
+  id          BigInt     @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  client_id   BigInt?    @db.UnsignedBigInt
+  title       String     @db.VarChar(200)
+  stage       String     @db.VarChar(80)
+  value       Decimal    @default(0) @db.Decimal(15, 2)
+  status      DealStatus @default(open)
+  closed_at   DateTime?  @db.Timestamp(0)
+  owner_id    BigInt?    @db.UnsignedBigInt
+  next_action String?    @db.VarChar(255)
+  urgent      Boolean    @default(false) @db.TinyInt
+  rid         String?    @db.VarChar(100)
+  created_at  DateTime?  @default(now()) @db.Timestamp(0)
+  updated_at  DateTime?  @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  client clients? @relation(fields: [client_id], references: [id], onDelete: Cascade)
+  @@index([workspace_id, status], map: "deals_workspace_id_status_index")
+  @@map("deals")
+}
+
+model invoices {
+  id             BigInt        @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id   BigInt        @db.UnsignedBigInt
+  client_id      BigInt?       @db.UnsignedBigInt
+  number         String        @db.VarChar(60)
+  issue_date     String        @db.VarChar(10)
+  due_date       String        @db.VarChar(10)
+  status         InvoiceStatus @default(draft)
+  subtotal       Decimal       @default(0) @db.Decimal(15, 2)
+  tax            Decimal       @default(0) @db.Decimal(15, 2)
+  total          Decimal       @default(0) @db.Decimal(15, 2)
+  notes          String?       @db.Text
+  paid_at        DateTime?     @db.Timestamp(0)
+  created_by     BigInt?       @db.UnsignedBigInt
+  project_id     BigInt?       @db.UnsignedBigInt
+  tax_rate       Decimal?      @db.Decimal(7, 4)
+  voided_at      DateTime?     @db.Timestamp(0)
+  bill_to_company String?      @db.VarChar(200)
+  bill_to_contact String?      @db.VarChar(150)
+  payment_method String?       @db.VarChar(20)
+  payment_ref    String?       @db.VarChar(100)
+  rid            String?       @db.VarChar(100)
+  created_at     DateTime?     @default(now()) @db.Timestamp(0)
+  updated_at     DateTime?     @default(now()) @updatedAt @db.Timestamp(0)
+  deleted_at     DateTime?     @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  client clients? @relation(fields: [client_id], references: [id], onDelete: Restrict)
+  project projects? @relation(fields: [project_id], references: [id], onDelete: SetNull)
+  items invoice_items[]
+  reminders invoice_reminders[]
+  @@unique([workspace_id, number], map: "invoices_workspace_id_number_unique")
+  @@index([workspace_id, status, due_date], map: "invoices_workspace_id_status_due_date_index")
+  @@map("invoices")
+}
+
+model invoice_items {
+  id          BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  invoice_id  BigInt    @db.UnsignedBigInt
+  description String   @db.VarChar(255)
+  qty         Decimal   @default(1) @db.Decimal(12, 2)
+  unit_price  Decimal   @db.Decimal(15, 2)
+  amount      Decimal   @db.Decimal(15, 2)
+  created_at  DateTime? @default(now()) @db.Timestamp(0)
+  updated_at  DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  invoice invoices @relation(fields: [invoice_id], references: [id], onDelete: Cascade)
+  @@index([invoice_id], map: "invoice_items_invoice_id_index")
+  @@map("invoice_items")
+}
+
+model expenses {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  project_id   BigInt?   @db.UnsignedBigInt
+  category     String    @db.VarChar(80)
+  amount       Decimal   @db.Decimal(15, 2)
+  date         String    @db.VarChar(10)
+  note         String?   @db.Text
+  created_by   BigInt?   @db.UnsignedBigInt
+  rid          String?   @db.VarChar(100)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  project projects? @relation(fields: [project_id], references: [id], onDelete: SetNull)
+  @@index([workspace_id, date], map: "expenses_workspace_id_date_index")
+  @@map("expenses")
+}
+
+model budgets {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  project_id   BigInt?   @db.UnsignedBigInt
+  amount       Decimal   @db.Decimal(15, 2)
+  period_start String    @db.VarChar(10)
+  period_end   String    @db.VarChar(10)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  project projects? @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  @@map("budgets")
+}
+
+model company_profiles {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @unique @db.UnsignedBigInt
+  name         String    @db.VarChar(200)
+  address      String?   @db.Text
+  logo_path    String?   @db.VarChar(500)
+  tax_id       String?   @db.VarChar(80)
+  bank_name    String?   @db.VarChar(120)
+  bank_number  String?   @db.VarChar(80)
+  bank_holder  String?   @db.VarChar(150)
+  email        String?   @db.VarChar(190)
+  phone        String?   @db.VarChar(40)
+  prefix       String?   @db.VarChar(40)
+  note         String?   @db.Text
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  @@map("company_profiles")
+}
+
+model invoice_reminders {
+  id         BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  invoice_id BigInt    @db.UnsignedBigInt
+  sent_at    DateTime  @db.Timestamp(0)
+  channel    String    @db.VarChar(40)
+  created_at DateTime? @default(now()) @db.Timestamp(0)
+
+  invoice invoices @relation(fields: [invoice_id], references: [id], onDelete: Cascade)
+  @@index([invoice_id], map: "invoice_reminders_invoice_id_index")
+  @@map("invoice_reminders")
+}
+
+model employees {
+  id           BigInt        @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt        @db.UnsignedBigInt
+  user_id      BigInt?       @db.UnsignedBigInt
+  name         String        @db.VarChar(150)
+  position     String?       @db.VarChar(120)
+  department   String?       @db.VarChar(120)
+  join_date    String?       @db.VarChar(10)
+  status       EmployeeStatus @default(active)
+  created_at   DateTime?     @default(now()) @db.Timestamp(0)
+  updated_at   DateTime?     @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  leaves leave_requests[]
+  @@index([workspace_id], map: "employees_workspace_id_index")
+  @@map("employees")
+}
+
+model leave_requests {
+  id           BigInt      @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt      @db.UnsignedBigInt
+  employee_id  BigInt      @db.UnsignedBigInt
+  user_id      BigInt      @db.UnsignedBigInt
+  type         String      @db.VarChar(80)
+  start_date   String      @db.VarChar(10)
+  end_date     String      @db.VarChar(10)
+  reason       String?     @db.Text
+  status       LeaveStatus @default(pending)
+  approved_by  BigInt?     @db.UnsignedBigInt
+  rid          String?     @db.VarChar(100)
+  created_at   DateTime?   @default(now()) @db.Timestamp(0)
+  updated_at   DateTime?   @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  employee employees @relation(fields: [employee_id], references: [id], onDelete: Cascade)
+  user users @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  @@index([workspace_id, status], map: "leave_requests_workspace_id_status_index")
+  @@map("leave_requests")
+}
+
+model attendances {
+  // Perluasan: absensi check-in/out pada modul SDM (tidak ada di dokumen).
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  user_id      BigInt    @db.UnsignedBigInt
+  date         String    @db.VarChar(10)
+  check_in     String    @map("check_in") @db.VarChar(10)
+  check_out    String?   @map("check_out") @db.VarChar(10)
+  status       String    @db.VarChar(40)
+  location     String?   @db.Text
+  rid          String?   @db.VarChar(100)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  @@index([workspace_id, user_id, date], map: "attendances_workspace_id_user_id_date_index")
+  @@map("attendances")
+}
+
+// ─── 5. Modul & Paket ────────────────────────────────────────────────────────
+
+model modules {
+  id          BigInt     @id @default(autoincrement()) @db.UnsignedBigInt
+  code        ModuleCode @unique
+  name        String     @db.VarChar(120)
+  description String?    @db.Text
+  is_active   Boolean    @default(true) @db.TinyInt
+  created_at  DateTime?  @default(now()) @db.Timestamp(0)
+  updated_at  DateTime?  @default(now()) @updatedAt @db.Timestamp(0)
+
+  plans plan_modules[]
+  workspaces workspace_modules[]
+  @@map("modules")
+}
+
+model plan_modules {
+  plan_id   BigInt @db.UnsignedBigInt
+  module_id BigInt @db.UnsignedBigInt
+
+  plan plans @relation(fields: [plan_id], references: [id], onDelete: Cascade)
+  module modules @relation(fields: [module_id], references: [id], onDelete: Cascade)
+  @@id([plan_id, module_id])
+  @@map("plan_modules")
+}
+
+model workspace_modules {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  module_id    BigInt    @db.UnsignedBigInt
+  enabled_at   DateTime? @db.Timestamp(0)
+  enabled_by   BigInt?   @db.UnsignedBigInt
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  module modules @relation(fields: [module_id], references: [id], onDelete: Cascade)
+  @@unique([workspace_id, module_id], map: "workspace_modules_workspace_id_module_id_unique")
+  @@map("workspace_modules")
+}
+
+model plan_price_history {
+  id         BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  plan_id    BigInt    @db.UnsignedBigInt
+  changed_by BigInt?   @db.UnsignedBigInt
+  old_json   String?   @db.Text
+  new_json   String    @db.Text
+  created_at DateTime? @default(now()) @db.Timestamp(0)
+
+  plan plans @relation(fields: [plan_id], references: [id], onDelete: Cascade)
+  @@index([plan_id], map: "plan_price_history_plan_id_index")
+  @@map("plan_price_history")
+}
+
+// ─── 6. Penagihan & Pembayaran ───────────────────────────────────────────────
+
+model payments {
+  // Alias untuk billing_orders. Kolom tambahan (order_id, kind, meta, proof_*) adalah
+  // perluasan kompatibel agar kontrak API lama tetap dipakai UI tanpa perubahan.
+  id           BigInt      @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt      @db.UnsignedBigInt
+  plan_id      BigInt      @db.UnsignedBigInt
+  billing_cycle BillingCycle @default(monthly)
+  months       Int         @db.UnsignedInt
+  base_amount  Decimal     @db.Decimal(15, 2)
+  unique_code  Int         @default(0) @db.UnsignedSmallInt
+  amount       Decimal     @map("total_amount") @db.Decimal(15, 2)
+  status       OrderStatus @default(pending)
+  expires_at   DateTime    @db.Timestamp(0)
+  created_by   BigInt?     @db.UnsignedBigInt
+  order_id     String      @unique @db.VarChar(50)
+  invoice_rid  String      @db.VarChar(100)
+  kind         String      @default("plan") @db.VarChar(16)
+  meta         String?     @db.Text
+  proof_file   String?     @db.VarChar(100)
+  proof_name   String?     @db.VarChar(255)
+  submitted_at DateTime?   @db.Timestamp(0)
+  reviewed_by  BigInt?     @db.UnsignedBigInt
+  reviewed_at  DateTime?   @db.Timestamp(0)
+  review_note  String?     @db.VarChar(500)
+  paid_at      DateTime?   @db.Timestamp(0)
+  created_at   DateTime?   @default(now()) @db.Timestamp(0)
+  updated_at   DateTime?   @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  plan plans @relation(fields: [plan_id], references: [id], onDelete: Restrict)
+  proof payment_proofs[]
+  @@index([workspace_id, status], map: "billing_orders_workspace_id_status_index")
+  @@index([status, created_at], map: "billing_orders_status_created_at_index")
+  @@index([expires_at], map: "billing_orders_expires_at_index")
+  @@map("billing_orders")
+}
+
+model payment_proofs {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  order_id     BigInt    @unique @db.UnsignedBigInt
+  file_path    String    @db.VarChar(500)
+  mime         String    @db.VarChar(80)
+  size_bytes   BigInt    @db.UnsignedBigInt
+  uploaded_by  BigInt?   @db.UnsignedBigInt
+  verified_by  BigInt?   @db.UnsignedBigInt
+  verified_at  DateTime? @db.Timestamp(0)
+  rejection_reason String? @db.Text
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  order payments @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  @@map("payment_proofs")
+}
+
+model payment_settings {
+  id                 BigInt   @id @default(1) @db.UnsignedBigInt
+  qris_image_path    String?  @db.VarChar(500)
+  merchant_name      String   @default("") @db.VarChar(150)
+  instructions       String?  @db.Text
+  unique_code_enabled Boolean  @default(true) @db.TinyInt
+  updated_by         BigInt?  @db.UnsignedBigInt
+  created_at         DateTime? @default(now()) @db.Timestamp(0)
+  updated_at         DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  accounts payment_bank_accounts[]
+  @@map("payment_settings")
+}
+
+model payment_bank_accounts {
+  id                  BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  payment_settings_id BigInt    @db.UnsignedBigInt
+  bank_name           String    @db.VarChar(120)
+  account_number      String    @db.VarChar(80)
+  account_holder      String    @db.VarChar(150)
+  position            Int       @default(0) @db.UnsignedInt
+  created_at          DateTime? @default(now()) @db.Timestamp(0)
+  updated_at          DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  settings payment_settings @relation(fields: [payment_settings_id], references: [id], onDelete: Cascade)
+  @@index([payment_settings_id], map: "payment_bank_accounts_settings_id_index")
+  @@map("payment_bank_accounts")
+}
+
+// ─── 7. Integrasi & Sistem ───────────────────────────────────────────────────
+
+model webhook_endpoints {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  url          String    @db.VarChar(500)
+  secret       String?   @db.VarChar(255)
+  is_active    Boolean   @default(true) @db.TinyInt
   created_by   BigInt?   @db.UnsignedBigInt
   created_at   DateTime? @default(now()) @db.Timestamp(0)
   updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
 
-  @@index([workspace_id, invoice_rid], map: "payments_workspace_invoice_index")
-  @@index([status, created_at], map: "payments_status_created_index")
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  deliveries webhook_deliveries[]
+  @@index([workspace_id], map: "webhook_endpoints_workspace_id_index")
+  @@map("webhook_endpoints")
 }
 
-/// Pengaturan platform yang dikelola superadmin (mis. tujuan pembayaran: QRIS & rekening).
-model platform_settings {
-  key        String    @id @db.VarChar(64)
-  value      String    @db.LongText
-  updated_by BigInt?   @db.UnsignedBigInt
-  updated_at DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+model webhook_deliveries {
+  id             BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  endpoint_id    BigInt    @db.UnsignedBigInt
+  payload_json   String    @db.Text
+  response_status Int?
+  sent_at        DateTime  @db.Timestamp(0)
+  created_at     DateTime? @default(now()) @db.Timestamp(0)
+
+  endpoint webhook_endpoints @relation(fields: [endpoint_id], references: [id], onDelete: Cascade)
+  @@index([endpoint_id], map: "webhook_deliveries_endpoint_id_index")
+  @@map("webhook_deliveries")
 }
 
-/// Keanggotaan: satu akun bisa menjadi anggota banyak workspace, dengan peran berbeda di tiap workspace.
-model memberships {
+model integration_logs {
   id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
   workspace_id BigInt    @db.UnsignedBigInt
-  user_id      BigInt    @db.UnsignedBigInt
-  /// owner | admin | member
-  role         String    @default("member") @db.VarChar(16)
+  provider     String    @db.VarChar(40)
+  status       String    @db.VarChar(40)
+  message      String?   @db.Text
   created_at   DateTime? @default(now()) @db.Timestamp(0)
 
-  @@unique([workspace_id, user_id], map: "memberships_workspace_user_unique")
-  @@index([user_id], map: "memberships_user_id_index")
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  @@index([workspace_id, provider], map: "integration_logs_workspace_id_provider_index")
+  @@map("integration_logs")
+}
+
+model audit_logs {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt?   @db.UnsignedBigInt
+  actor_id     BigInt?   @db.UnsignedBigInt
+  action       String    @db.VarChar(120)
+  object_type  String?   @db.VarChar(80)
+  object_id    BigInt?   @db.UnsignedBigInt
+  task_rid     String?   @db.VarChar(100)
+  project_rid  String?   @db.VarChar(100)
+  meta_json    String?   @db.Text
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+
+  workspace workspaces? @relation(fields: [workspace_id], references: [id], onDelete: SetNull)
+  actor users? @relation(fields: [actor_id], references: [id], onDelete: SetNull)
+  @@index([workspace_id], map: "audit_logs_workspace_id_index")
+  @@index([actor_id], map: "audit_logs_actor_id_index")
+  @@map("audit_logs")
+}
+
+model platform_settings {
+  // Alias untuk system_settings (key → value_json).
+  key        String    @id @db.VarChar(120)
+  value      String    @map("value_json") @db.Text
+  updated_by BigInt?   @db.UnsignedBigInt
+  updated_at DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  @@map("system_settings")
 }

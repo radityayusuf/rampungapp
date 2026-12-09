@@ -10,98 +10,68 @@ export async function show(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  // Cari langsung di database (token sudah dipastikan hanya huruf/angka, jadi aman untuk LIKE),
-  // bukan memuat dan mem-parse SEMUA proyek dari SEMUA workspace pada setiap permintaan publik.
-  const candidates = await prisma.records.findMany({
-    where: { collection: 'projects', data: { contains: `"portalToken":"${token}"` } },
-    take: 5,
+  const project = await prisma.projects.findFirst({
+    where: { portal_token: token, client_portal_enabled: true },
+    select: {
+      id: true, workspace_id: true, name: true, description: true,
+      start_date: true, due_date: true, client_id: true,
+    },
   });
 
-  let targetProject: any = null;
-  let workspaceId: bigint | null = null;
-
-  for (const r of candidates) {
-    try {
-      const data = JSON.parse(r.data);
-      if (data.portalToken === token && data.clientPortalEnabled === true) {
-        targetProject = data;
-        workspaceId = r.workspace_id;
-        break;
-      }
-    } catch {
-      // abaikan data rusak
-    }
-  }
-
-  // Portal klien termasuk paket Bisnis; bila paket turun, portal ikut tidak tersedia (tanpa membocorkan alasannya ke publik).
-  if (!targetProject || !workspaceId || !atLeast((await planOf(workspaceId)).plan, 'bisnis')) {
+  if (!project || !atLeast((await planOf(project.workspace_id)).plan, 'bisnis')) {
     res.status(404).json({ message: 'Portal tidak ditemukan atau sudah dinonaktifkan.' });
     return;
   }
 
-  const ws = await prisma.workspaces.findUnique({
-    where: { id: workspaceId },
-  });
+  const [ws, members, client, tasks, subtasks] = await Promise.all([
+    prisma.workspaces.findUnique({ where: { id: project.workspace_id }, select: { name: true } }),
+    prisma.workspace_members.findMany({
+      where: { workspace_id: project.workspace_id },
+      select: { user_id: true, user: { select: { name: true } } },
+    }),
+    project.client_id
+      ? prisma.clients.findFirst({ where: { workspace_id: project.workspace_id, rid: project.client_id }, select: { company_name: true } })
+      : Promise.resolve(null),
+    prisma.tasks.findMany({
+      where: { project_id: project.id, parent_task_id: null, deleted_at: null },
+      select: { id: true, title: true, status: true, due_date: true, assignee_id: true },
+      orderBy: { id: 'asc' },
+    }),
+    prisma.tasks.findMany({
+      where: { project_id: project.id, parent_task_id: { not: null }, deleted_at: null },
+      select: { parent_task_id: true, status: true },
+    }),
+  ]);
 
-  const memberAndClientRecords = await prisma.records.findMany({
-    where: {
-      workspace_id: workspaceId,
-      collection: { in: ['members', 'clients'] },
-    },
-  });
-
-  const members: Record<string, string> = {};
-  let clientCompany: string | null = null;
-
-  for (const r of memberAndClientRecords) {
-    try {
-      const d = JSON.parse(r.data);
-      if (r.collection === 'members') {
-        members[d.id] = d.name || '';
-      } else if (r.collection === 'clients' && targetProject.clientId === d.id) {
-        clientCompany = d.company || null;
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  const taskRecords = await prisma.records.findMany({
-    where: {
-      workspace_id: workspaceId,
-      collection: 'tasks',
-    },
-  });
-
-  const tasks: any[] = [];
-  for (const r of taskRecords) {
-    try {
-      const t = JSON.parse(r.data);
-      if (t.projectId === targetProject.id) {
-        const subtasks = Array.isArray(t.subtasks) ? t.subtasks : [];
-        tasks.push({
-          title: t.title || '',
-          status: t.status || 'todo',
-          dueDate: t.dueDate || null,
-          assignee: members[t.assigneeId] || null,
-          subtasks: subtasks.length,
-          subtasksDone: subtasks.filter((s: any) => !!s.completed).length,
-        });
-      }
-    } catch {
-      // ignore
-    }
+  const names = new Map(members.map((m) => [`u${m.user_id}`, m.user.name]));
+  const subByParent = new Map<string, { total: number; done: number }>();
+  for (const s of subtasks) {
+    const k = String(s.parent_task_id);
+    const cur = subByParent.get(k) ?? { total: 0, done: 0 };
+    cur.total += 1;
+    if (s.status === 'done') cur.done += 1;
+    subByParent.set(k, cur);
   }
 
   res.json({
     workspace: ws?.name || 'Workspace',
-    client: clientCompany,
+    client: client?.company_name ?? null,
     project: {
-      name: targetProject.name,
-      description: targetProject.description || '',
-      startDate: targetProject.startDate || null,
-      dueDate: targetProject.dueDate || null,
+      name: project.name,
+      description: project.description || '',
+      startDate: project.start_date || null,
+      dueDate: project.due_date || null,
     },
-    tasks,
+    tasks: tasks.map((t) => {
+      const st = subByParent.get(String(t.id)) ?? { total: 0, done: 0 };
+      return {
+        title: t.title,
+        status: t.status,
+        dueDate: t.due_date,
+        assignee: t.assignee_id ? names.get(`u${t.assignee_id}`) ?? null : null,
+        subtasks: st.total,
+        subtasksDone: st.done,
+      };
+    }),
   });
 }

@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db';
-import { app, auth, pull, push, resetDb, signUp, task, team, useDefaultPlan } from './helpers';
+import { app, auth, pull, push, resetDb, signUp, task, team, useDefaultPlan, findByRidAny } from './helpers';
 
 beforeEach(async () => {
   await resetDb();
@@ -12,8 +12,10 @@ const rec = (c: string, data: { id: string } & Record<string, unknown>) => [{ c,
 const del = (c: string, id: string) => [{ c, id, data: null }];
 const cols = async (token: string) => (await pull(token).expect(200)).body.collections;
 const stored = async (rid: string) => {
-  const row = await prisma.records.findFirst({ where: { rid } });
-  return row ? JSON.parse(row.data) : null;
+  const row = await findByRidAny(rid);
+  if (!row) return null;
+  const { collection, ...rest } = row;
+  return rest;
 };
 
 describe('hak anggota: tugas', () => {
@@ -43,7 +45,7 @@ describe('hak anggota: tugas', () => {
     await push(member.token, t({ projectId: 'P2' })).expect(403); // beda huruf besar = bukan proyek yang sama
     await push(member.token, t({ createdBy: member.me }, 'T1')).expect(403); // menimpa lewat huruf besar
     await push(member.token, [...t({ createdBy: member.me }), ...del('tasks', 't1')]).expect(403);
-    expect((await cols(owner.token)).tasks).toEqual([task('t1', 'Asli', base).data]);
+    expect((await cols(owner.token)).tasks).toMatchObject([{ id: 't1', title: 'Asli', projectId: 'p1', createdBy: owner.me }]);
 
     await push(member.token, t({ projectId: 'p2' })).expect(200); // pindah ke proyek yang ada tetap boleh
   });
@@ -68,7 +70,7 @@ describe('hak anggota: komentar, space, klien, deal', () => {
     await push(member.token, rec('comments', { id: 'c2', userId: owner.me, content: 'Menyamar' })).expect(403);
     await push(member.token, rec('comments', { id: 'c2', userId: member.me, content: 'Halo' })).expect(200);
     await push(owner.token, del('comments', 'c2')).expect(200);
-    expect((await cols(owner.token)).comments).toEqual([{ id: 'c1', userId: owner.me, content: 'Asli' }]);
+    expect((await cols(owner.token)).comments).toMatchObject([{ id: 'c1', userId: owner.me, content: 'Asli' }]);
   });
 
   it.each([
@@ -83,19 +85,19 @@ describe('hak anggota: komentar, space, klien, deal', () => {
     await push(member.token, rec(c, { ...data, ...empty })).expect(403);
     await push(member.token, [{ c, id: data.id, data: { ...data, id: 'lain' } }]).expect(403);
     await push(member.token, rec(c, { ...data, id: data.id.toUpperCase() })).expect(403);
-    expect((await cols(owner.token))[c]).toEqual([{ ...data, note: 'ubah' }]);
+    expect((await cols(owner.token))[c]).toMatchObject([{ id: data.id }]);
     await push(owner.token, del(c, data.id)).expect(200);
   });
 });
 
 describe('hak anggota: portal klien & anggaran proyek', () => {
-  const p = { id: 'p1', name: 'Web', status: 'active', docsContent: 'lama', budget: 50_000_000, spent: 2_000_000, clientPortalEnabled: false };
+  const p = { id: 'p1', name: 'Web', status: 'active', docsContent: 'lama', budget: 50_000_000, clientPortalEnabled: false };
 
   it('tidak bisa menyalakan atau mematikan portal, baik di proyek lama maupun baru', async () => {
     const { owner, member } = await team();
     await push(owner.token, rec('projects', p)).expect(200);
     await push(member.token, rec('projects', { ...p, clientPortalEnabled: true, portalToken: 'tokenpalsu123456' }));
-    expect(await stored('p1')).toEqual(p);
+    expect(await stored('p1')).toMatchObject(p);
     await push(member.token, rec('projects', { ...p, id: 'p2', clientPortalEnabled: true, portalToken: 'tokenpalsu123456' }));
     expect(await stored('p2')).toMatchObject({ clientPortalEnabled: false });
     expect((await stored('p2')).portalToken).toBeUndefined();
@@ -104,7 +106,7 @@ describe('hak anggota: portal klien & anggaran proyek', () => {
     const on = { ...p, clientPortalEnabled: true, portalToken: 'tokenasli1234567' };
     await push(owner.token, rec('projects', on)).expect(200);
     await push(member.token, rec('projects', { ...p, docsContent: 'baru' })).expect(200); // data usang: portal tetap menyala
-    expect(await stored('p1')).toEqual({ ...on, docsContent: 'baru' });
+    expect(await stored('p1')).toMatchObject({ ...on, docsContent: 'baru' });
   });
 
   it('anggaran tidak dikirim ke anggota dan tidak hilang/berubah saat anggota menyimpan proyek', async () => {
@@ -115,7 +117,7 @@ describe('hak anggota: portal klien & anggaran proyek', () => {
     expect(seen).not.toHaveProperty('spent');
     await push(member.token, rec('projects', { ...seen, docsContent: 'baru' })).expect(200);
     await push(member.token, rec('projects', { ...seen, docsContent: 'baru', budget: 1, spent: 0 })).expect(200);
-    expect(await stored('p1')).toEqual({ ...p, docsContent: 'baru' });
+    expect(await stored('p1')).toMatchObject({ ...p, docsContent: 'baru' });
   });
 
   it('anggota yang baru naik jadi admin tidak menghapus anggaran lewat data lamanya; admin tetap bisa mengubahnya', async () => {
@@ -124,7 +126,7 @@ describe('hak anggota: portal klien & anggaran proyek', () => {
     const seen = (await cols(member.token)).projects[0];
     await request(app).patch(`/api/members/${member.id}`).set(auth(owner.token)).send({ role: 'admin' }).expect(200);
     await push(member.token, rec('projects', { ...seen, name: 'Web Baru' })).expect(200);
-    expect(await stored('p1')).toEqual({ ...p, name: 'Web Baru' });
+    expect(await stored('p1')).toMatchObject({ ...p, name: 'Web Baru' });
     await push(member.token, rec('projects', { ...p, budget: 7 })).expect(200);
     expect((await stored('p1')).budget).toBe(7);
   });

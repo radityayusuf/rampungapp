@@ -50,8 +50,8 @@ describe('paket ditentukan server, bukan klien', () => {
     expect(w).toMatchObject({ name: 'Saya', plan: 'gratis', planUntil: null });
     expect(Object.values(w.enabledModules).some(Boolean)).toBe(false);
     // tersimpan pun sudah dinormalisasi
-    const stored = JSON.parse((await prisma.records.findFirst({ where: { collection: 'workspace' } }))!.data);
-    expect(stored.plan).toBe('gratis');
+    const storedWs = await prisma.workspaces.findFirst({ select: { plan: { select: { code: true } } } });
+    expect(storedWs?.plan.code).toBe('free');
   });
 
   it('paket yang kedaluwarsa otomatis turun ke Gratis dan modulnya dimatikan', async () => {
@@ -102,7 +102,7 @@ describe('batas paket Gratis ditegakkan di server', () => {
     await signUp('Satu', { email: 'u2@test.id', invite: tokens[1] });
     await setPlan(owner.workspaceId, 'gratis');
     await request(app).post('/api/auth/register').send({ name: 'Lima', email: 'u5@test.id', password: 'rahasia123', invite: t5 }).expect(201); // 2 anggota + 1 = 3 ≤ 5
-    expect(await prisma.users.count({ where: { workspace_id: BigInt(owner.workspaceId) } })).toBe(3);
+    expect(await prisma.workspace_members.count({ where: { workspace_id: BigInt(owner.workspaceId) } })).toBe(3);
   });
 
   it('bergabung ditolak bila workspace sudah berisi 5 anggota', async () => {
@@ -179,7 +179,7 @@ describe('superadmin menetapkan paket', () => {
     const set = (t: string, body: object, id = a.workspaceId) => request(app).patch(`/api/system/workspaces/${id}/plan`).set(auth(t)).send(body);
 
     await set(a.token, { plan: 'enterprise' }).expect(403);
-    await prisma.users.update({ where: { id: BigInt(s.id) }, data: { role: 'superadmin' } });
+    await prisma.users.update({ where: { id: BigInt(s.id) }, data: { is_superadmin: true } });
     await set(s.token, { plan: 'emas' }).expect(422);
     await set(s.token, { plan: 'pro', until: '2000-01-01' }).expect(422);
     await set(s.token, { plan: 'pro', until: '2999-01-01' }).expect(422); // di luar rentang TIMESTAMP MySQL

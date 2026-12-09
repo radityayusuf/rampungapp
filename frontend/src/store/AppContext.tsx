@@ -155,21 +155,18 @@ interface Ctx extends Data {
   /** Unggah foto profil (dipotong persegi & dikecilkan di browser). Melempar galat berisi pesan untuk pengguna. */
   setMyAvatar: (file: File) => Promise<void>;
   removeMyAvatar: () => Promise<void>;
+  /** Banyak workspace: daftar yang diikuti, pindah di tab ini, buat baru, keluar, terima undangan. */
+  workspaces: ApiWorkspace[];
+  refreshWorkspaces: () => Promise<void>;
+  switchWorkspace: (id: number) => Promise<boolean>;
+  createWorkspace: (name: string) => Promise<boolean>;
+  leaveWorkspace: () => Promise<boolean>;
+  acceptInvite: (token: string) => Promise<void>;
   /** Status integrasi yang BENAR-BENAR aktif di server (null di mode lokal / sebelum dimuat). */
   integrations: IntegrationStatus | null;
   refreshIntegrations: () => Promise<void>;
   /** Tarik data terbaru dari server sekarang juga (mis. setelah webhook pembayaran). */
   refreshNow: () => void;
-  /** Semua workspace yang diikuti akun ini. */
-  workspaces: ApiWorkspace[];
-  refreshWorkspaces: () => Promise<void>;
-  /** Pindah workspace di tab ini. false bila ditolak (mis. perubahan belum tersimpan). */
-  switchWorkspace: (id: number) => Promise<boolean>;
-  createWorkspace: (name: string) => Promise<boolean>;
-  /** Keluar dari workspace yang sedang dibuka (bukan pemilik), lalu pindah ke workspace lain. */
-  leaveWorkspace: () => Promise<boolean>;
-  /** Akun yang sedang masuk menerima undangan, lalu membuka workspace tersebut. */
-  acceptInvite: (token: string) => Promise<void>;
   user: (id: string) => User;
   toasts: Toast[];
   dismissToast: (id: number) => void;
@@ -298,12 +295,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const synced = useRef<Map<string, string> | null>(null);
   const pushing = useRef(false);
   const revRef = useRef(0);
-  const [account, setAccount] = useState<ApiUser | null>(null);
-  const [workspaces, setWorkspaces] = useState<ApiWorkspace[]>([]);
-  /** Naik setiap kali tab ini berpindah workspace: hasil sinkronisasi milik workspace lama dibuang. */
+  /** Naik tiap kali workspace tab ini berganti: menghentikan kiriman/tarikan yang masih berjalan dari workspace lama. */
   const wsGen = useRef(0);
+  const [account, setAccount] = useState<ApiUser | null>(null);
   const accountRef = useRef<ApiUser | null>(null);
   accountRef.current = account;
+  const [workspaces, setWorkspaces] = useState<ApiWorkspace[]>([]);
   const [data, setData] = useState<Data>(initial);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [timer, setTimer] = useState<ActiveTimer | null>(null);
@@ -318,7 +315,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   // Timer disimpan per akun di browser ini, jadi tetap berjalan walau halaman dimuat ulang atau dibuka di tab lain.
-  const timerKey = account ? `rampung_timer_${account.id}_${account.workspace_id}` : null;
+  const timerKey = account ? `rampung_timer_${account.id}` : null;
   const changeTimer = useCallback((t: ActiveTimer | null) => {
     setTimer(t);
     if (!timerKey) return;
@@ -383,8 +380,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     revRef.current = res.rev;
     // Peran bisa diubah pemilik saat layar ini terbuka; hak tampilan mengikuti peran terkini dari server.
     if (res.role && res.role !== acc.role) acc = { ...acc, role: res.role };
-    // Tab ini tetap di workspace ini walau workspace bawaan akun berubah dari tab/perangkat lain.
-    if (acc.workspace_id) setActiveWorkspace(acc.workspace_id);
     setAccount(acc);
     if (res.empty) {
       // Workspace baru bersih (tanpa data dummy/contoh)
@@ -464,7 +459,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!sameSnapshot(snapshot(data), synced.current)) setSyncStatus((s) => (s === 'error' ? s : 'saving'));
     const gen = wsGen.current;
     const h = setTimeout(async () => {
-      if (gen !== wsGen.current) return; // data ini milik workspace sebelumnya
+      if (gen !== wsGen.current) return;
       const next = snapshot(data);
       const prev = synced.current;
       if (!prev) return;
@@ -486,7 +481,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         synced.current = next;
         setSyncStatus('saved');
       } catch (e) {
-        if (gen !== wsGen.current || (e instanceof ApiError && e.code === 'NO_WORKSPACE')) { /* ditangani penanganan pindah workspace */ }
+        if (gen !== wsGen.current || (e instanceof ApiError && e.code === 'NO_WORKSPACE')) { /* ditangani perpindahan workspace */ }
         else if (e instanceof ApiError && e.status === 401) forceLogout('Silakan masuk lagi.');
         else if (e instanceof ApiError && e.status === 403) {
           // Server menolak karena izin: kembalikan data ke versi server.
@@ -543,10 +538,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     else setWorkspaces([]);
   }, [mode, account?.id, account?.workspace_id, account?.role, refreshWorkspaces]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** Muat workspace lain di tab ini. id null = workspace bawaan akun. */
   const openWorkspace = useCallback(async (id: number | null) => {
     wsGen.current++;
-    synced.current = null; // hentikan pengiriman sampai data workspace baru termuat
+    synced.current = null;
     setActiveWorkspace(id);
     const [{ user: u }, res] = await Promise.all([api.me(), api.pull()]);
     setCreateTaskOpen(null);
@@ -563,7 +557,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const before = accountRef.current?.workspace_id ?? null;
     try {
       await openWorkspace(id);
-      void api.setDefaultWorkspace(id).catch(() => undefined); // dipakai saat masuk berikutnya
+      void api.setDefaultWorkspace(id).catch(() => undefined);
       return true;
     } catch (e) {
       notify('Gagal membuka workspace', errMsg(e));
@@ -572,7 +566,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [openWorkspace, notify]);
 
-  // Akses dicabut (dikeluarkan dari workspace yang sedang dibuka): pindah ke workspace bawaan.
   const losing = useRef(false);
   useEffect(() => {
     const onLost = async () => {

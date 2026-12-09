@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { prisma } from '../db';
 import { AuthRequest } from '../types';
 import { parseId } from '../validation';
-import { defaultMembership, effectiveRole, membershipOf } from '../services/memberships';
+import { defaultMembership, effectiveRole, membershipOf } from '../services/membership';
 
 export const IDLE_DAYS = 30;
 
@@ -56,17 +56,17 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
 
     // Workspace dipilih per permintaan (tiap tab bisa membuka workspace berbeda); tanpa header = workspace bawaan.
     const header = req.headers['x-workspace-id'];
-    let member;
+    let membership: { workspace_id: bigint; role: string } | null;
     if (header !== undefined) {
       const wsId = parseId(Array.isArray(header) ? header[0] : header);
-      member = wsId === null ? null : await membershipOf(prisma, wsId, user.id);
-      if (!member) {
+      membership = wsId === null ? null : await membershipOf(prisma, wsId, user.id);
+      if (!membership) {
         res.status(403).json({ code: 'NO_WORKSPACE', message: 'Anda bukan anggota workspace ini lagi.' });
         return;
       }
     } else {
-      member = await defaultMembership(user);
-      if (!member) {
+      membership = await defaultMembership(user);
+      if (!membership) {
         res.status(403).json({ code: 'NO_WORKSPACE', message: 'Akun ini belum tergabung di workspace mana pun.' });
         return;
       }
@@ -81,14 +81,19 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
     }
 
     const workspace = await prisma.workspaces.findUnique({
-      where: { id: member.workspace_id },
+      where: { id: membership.workspace_id },
+      select: { id: true, name: true, rev: true },
     });
 
     req.user = {
-      ...user,
-      workspace_id: member.workspace_id,
-      role: effectiveRole(user, member.role),
-      platform_role: user.role,
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      email_verified_at: user.email_verified_at,
+      is_superadmin: user.is_superadmin,
+      default_workspace_id: user.default_workspace_id,
+      workspace_id: membership.workspace_id,
+      role: effectiveRole(user, membership.role),
       workspace,
     };
     req.tokenHash = hash;

@@ -112,23 +112,21 @@ export async function aiSummarizeProject(req: AuthRequest, res: Response): Promi
     return;
   }
 
-  const projRec = await prisma.records.findUnique({ where: { workspace_id_collection_rid: { workspace_id: wsId, collection: 'projects', rid: projectId } } });
+  const projRec = await prisma.projects.findFirst({
+    where: { workspace_id: BigInt(wsId), rid: projectId },
+    select: { id: true, name: true, start_date: true, due_date: true },
+  });
   if (!projRec) {
     res.status(404).json({ message: 'Proyek tidak ditemukan.' });
     return;
   }
-  const project = JSON.parse(projRec.data) as Record<string, any>;
+  const project = { name: projRec.name, startDate: projRec.start_date, dueDate: projRec.due_date };
 
-  const rows = await prisma.records.findMany({ where: { workspace_id: wsId, collection: 'tasks' } });
-  const tasks: Record<string, any>[] = [];
-  for (const r of rows) {
-    try {
-      const t = JSON.parse(r.data);
-      if (t.projectId === projectId) tasks.push(t);
-    } catch {
-      // abaikan catatan rusak
-    }
-  }
+  const rows = await prisma.tasks.findMany({
+    where: { workspace_id: BigInt(wsId), project_id: projRec.id, parent_task_id: null, deleted_at: null },
+    select: { status: true, due_date: true, title: true },
+  });
+  const tasks = rows.map((r) => ({ status: r.status, dueDate: r.due_date, title: r.title }));
 
   const today = new Date().toISOString().slice(0, 10);
   const total = tasks.length;

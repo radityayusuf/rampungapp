@@ -62,7 +62,7 @@ describe('pembersihan data contoh lama', () => {
     await push(owner.token, [{ c: 'projects', id: 'p-ops', data: { id: 'p-ops', name: 'Laporan Operasional Q4', status: 'active' } }]).expect(200);
     await request(app).post('/api/system/demo-cleanup').set(auth(owner.token)).send({ apply: true }).expect(403);
     const s = await signUp('Super');
-    await prisma.users.update({ where: { id: BigInt(s.id) }, data: { role: 'superadmin' } });
+    await prisma.users.update({ where: { id: BigInt(s.id) }, data: { is_superadmin: true } });
     const pv = await request(app).post('/api/system/demo-cleanup').set(auth(s.token)).send({}).expect(200);
     expect(pv.body).toMatchObject({ total: 1, applied: false });
     const ok = await request(app).post('/api/system/demo-cleanup').set(auth(s.token)).send({ apply: true }).expect(200);
