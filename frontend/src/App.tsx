@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect } from 'react';
 import { AppShell } from './components/AppShell';
 import { GlobalModals } from './components/Modals';
 import { Toasts } from './components/ui';
+import { LogoMark, LogoWordmark } from './components/Logo';
 // Komponen halaman punya props berbeda-beda, jadi tipe props di sini sengaja longgar.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const lazyPage = <K extends string>(load: () => Promise<Record<K, React.ComponentType<any>>>, key: K) =>
@@ -9,6 +10,7 @@ const lazyPage = <K extends string>(load: () => Promise<Record<K, React.Componen
 
 const Landing = lazyPage(() => import('./pages/Landing'), 'Landing');
 const Login = lazyPage(() => import('./pages/Login'), 'Login');
+const JoinPage = lazyPage(() => import('./pages/JoinPage'), 'JoinPage');
 const DashboardPage = lazyPage(() => import('./pages/CorePages'), 'DashboardPage');
 const HomePage = lazyPage(() => import('./pages/CorePages'), 'HomePage');
 const InboxPage = lazyPage(() => import('./pages/CorePages'), 'InboxPage');
@@ -56,21 +58,27 @@ export const App: React.FC = () => {
     if (booting) return;
     if (!loggedIn && !isPublic) go(href.masuk);
     // Superadmin mendarat di panelnya sendiri; pengguna biasa di workspace.
-    if (loggedIn && (route.page === 'login' || route.page === 'gabung')) go(isSuper ? href.admin() : href.beranda);
+    if (loggedIn && route.page === 'login') go(isSuper ? href.admin() : href.beranda);
   }, [loggedIn, booting, isPublic, route.page, isSuper]);
 
   useEffect(() => {
     document.title = `${TITLES[route.page] ?? 'Rampung'} · Rampung`;
   }, [route.page]);
 
-  if (booting) return <div className="flex min-h-screen items-center justify-center text-sm text-arang-muted" role="status">Memuat workspace...</div>;
+  if (booting) return (
+    <div className="splash fixed inset-0 flex flex-col items-center justify-center gap-7" role="status" aria-label="Memuat workspace">
+      <LogoMark size={76} tone="white" />
+      <LogoWordmark size={36} tone="white" />
+      <span className="absolute bottom-10 text-[14px] font-medium" style={{ color: 'rgba(255,255,255,.82)' }}>Dari Ide Sampai Rampung.</span>
+    </div>
+  );
 
   let body: React.ReactNode;
   switch (route.page) {
     case 'notfound': return <NotFound />;
     case 'landing': return <Suspense fallback={<Loading />}><Landing /><Toasts /></Suspense>;
     case 'login': return <Suspense fallback={<Loading />}><Login mode={route.mode} /><Toasts /></Suspense>;
-    case 'gabung': return <Suspense fallback={<Loading />}><Login mode="daftar" invite={route.token} /><Toasts /></Suspense>;
+    case 'gabung': return <Suspense fallback={<Loading />}>{loggedIn ? <JoinPage token={route.token} /> : <Login mode="daftar" invite={route.token} />}<Toasts /></Suspense>;
     case 'portal': return <Suspense fallback={<Loading />}><PortalPage token={route.token} /></Suspense>;
     case 'lupa': return <Suspense fallback={<Loading />}><ForgotPage /></Suspense>;
     case 'reset': return <Suspense fallback={<Loading />}><ResetPage token={route.token} email={route.email} /><Toasts /></Suspense>;

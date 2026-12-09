@@ -4,6 +4,7 @@ import request from 'supertest';
 import { prisma } from '../src/db';
 import { createApp } from '../src/app';
 import { resetPlanConfig } from '../src/services/planConfig';
+import { resetRateLimiters } from '../src/rateLimit';
 import { ensureDefaults } from '../src/services/catalog';
 import { primaryMembership } from '../src/services/membership';
 import { findByRidAny } from '../src/store/translate';
@@ -41,6 +42,7 @@ export async function resetDb() {
 
   await ensureDefaults();
   resetPlanConfig();
+  await resetRateLimiters();
 }
 
 let defaultPlan: 'gratis' | 'pro' | 'bisnis' | 'enterprise' = 'gratis';

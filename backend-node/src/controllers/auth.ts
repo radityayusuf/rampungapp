@@ -9,7 +9,7 @@ import { isStr, parseEmail, parseName } from '../validation';
 import { isSuperadminUser } from '../superadmin';
 import { memberLimitError } from '../services/workspacePlan';
 import { createWorkspace } from '../services/catalog';
-import { primaryMembership } from '../services/membership';
+import { createUserWorkspace, defaultMembership, effectiveRole } from '../services/membership';
 
 export const RESET_MINUTES = 60;
 
@@ -39,19 +39,34 @@ async function issueToken(userId: bigint | number) {
   return plain;
 }
 
-async function presentUser(user: any) {
-  const membership = await primaryMembership(BigInt(user.id));
+/**
+ * Data akun untuk klien. workspace_id/role = workspace aktif: dari permintaan terotentikasi (req.user),
+ * atau workspace bawaan akun untuk respons masuk/daftar.
+ */
+export async function presentUser(user: any) {
+  let wsId: bigint | null = null;
+  let role = 'member';
+  if (user.workspace_id !== undefined && user.role !== undefined) {
+    wsId = user.workspace_id ? BigInt(user.workspace_id) : null;
+    role = user.role;
+  } else {
+    const m = await defaultMembership(user);
+    if (m) {
+      wsId = m.workspace_id;
+      role = effectiveRole(user, m.role);
+    }
+  }
   let wsName = '';
-  if (membership) {
-    const ws = await prisma.workspaces.findUnique({ where: { id: membership.workspace_id }, select: { name: true } });
+  if (wsId) {
+    const ws = await prisma.workspaces.findUnique({ where: { id: wsId }, select: { name: true } });
     if (ws) wsName = ws.name;
   }
   return {
     id: Number(user.id),
     name: user.name,
     email: user.email,
-    role: membership?.role ?? 'member',
-    workspace_id: membership ? Number(membership.workspace_id) : null,
+    role,
+    workspace_id: wsId ? Number(wsId) : null,
     workspace_name: wsName,
     is_superadmin: isSuperadminUser(user),
   };
@@ -94,18 +109,22 @@ export async function register(req: AuthRequest, res: Response): Promise<void> {
 
   const user = await prisma.$transaction(async (tx) => {
     const newUser = await tx.users.create({
-      data: { name: name.trim(), email: email.toLowerCase(), password: hashedPassword },
+      data: {
+        name: name.trim(),
+        email: email.toLowerCase(),
+        password: hashedPassword,
+        ...(invite ? { default_workspace_id: invite.workspace_id } : {}),
+      },
     });
     if (invite) {
       await tx.workspace_members.create({
         data: { workspace_id: invite.workspace_id, user_id: newUser.id, role: invite.role, joined_at: new Date() },
       });
       await tx.invites.update({ where: { id: invite.id }, data: { accepted_at: new Date() } });
-    } else {
-      const ws = await createWorkspace(tx, `Workspace ${name.trim()}`, newUser.id);
-      await tx.workspaces.update({ where: { id: ws.id }, data: { owner_id: newUser.id } });
+      return newUser;
     }
-    return newUser;
+    await createUserWorkspace(tx, newUser.id, `Workspace ${name.trim()}`);
+    return tx.users.findUniqueOrThrow({ where: { id: newUser.id } });
   }).catch((e: { code?: string }) => {
     if (e?.code === 'P2002') return null;
     throw e;
@@ -162,6 +181,7 @@ export async function googleAuth(req: AuthRequest, res: Response): Promise<void>
         data: {
           name: cleanName, email: cleanEmail, password: randomPassword,
           google_id: (verified as any).sub ?? null, email_verified_at: new Date(), last_login_at: new Date(),
+          ...(invite ? { default_workspace_id: invite.workspace_id } : {}),
         },
       });
       if (invite) {
@@ -169,11 +189,10 @@ export async function googleAuth(req: AuthRequest, res: Response): Promise<void>
           data: { workspace_id: invite.workspace_id, user_id: newUser.id, role: invite.role, joined_at: new Date() },
         });
         await tx.invites.update({ where: { id: invite.id }, data: { accepted_at: new Date() } });
-      } else {
-        const ws = await createWorkspace(tx, `Workspace ${cleanName}`, newUser.id);
-        await tx.workspaces.update({ where: { id: ws.id }, data: { owner_id: newUser.id } });
+        return newUser;
       }
-      return newUser;
+      await createUserWorkspace(tx, newUser.id, `Workspace ${cleanName}`);
+      return tx.users.findUniqueOrThrow({ where: { id: newUser.id } });
     });
   } else {
     // Akun email+sandi yang tidak terverifikasi diambil alih oleh pemilik email asli lewat Google.

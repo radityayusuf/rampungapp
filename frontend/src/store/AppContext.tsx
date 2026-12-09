@@ -7,9 +7,10 @@ import type {
 import { getPlanCatalog } from '../lib/plans';
 import { addDays, buildTaskKeys, fmtClock, fmtDate, nextTaskNum, relDay, todayISO, uid, errMsg } from '../lib/format';
 import { TEMPLATES } from '../lib/templates';
+import { prepareAvatar } from '../lib/image';
 import { PLAN_RANK, STATUS } from '../lib/meta';
-import { ApiError, api, clearToken, getToken, setToken } from '../lib/api';
-import type { ApiUser, Change, IntegrationStatus, PullResult } from '../lib/api';
+import { ApiError, api, clearToken, getToken, setActiveWorkspace, setToken, storedWorkspace } from '../lib/api';
+import type { ApiUser, ApiWorkspace, Change, IntegrationStatus, PullResult } from '../lib/api';
 
 /** Kunci penyimpanan mode lokal lama; dibersihkan saat aplikasi dimuat. */
 const LEGACY_LOCAL_KEY = 'rampung_v2';
@@ -151,6 +152,16 @@ interface Ctx extends Data {
   removeMemberRecord: (id: string) => void;
   renameMe: (name: string) => Promise<void>;
   updateMyPhone: (phone: string) => void;
+  /** Unggah foto profil (dipotong persegi & dikecilkan di browser). Melempar galat berisi pesan untuk pengguna. */
+  setMyAvatar: (file: File) => Promise<void>;
+  removeMyAvatar: () => Promise<void>;
+  /** Banyak workspace: daftar yang diikuti, pindah di tab ini, buat baru, keluar, terima undangan. */
+  workspaces: ApiWorkspace[];
+  refreshWorkspaces: () => Promise<void>;
+  switchWorkspace: (id: number) => Promise<boolean>;
+  createWorkspace: (name: string) => Promise<boolean>;
+  leaveWorkspace: () => Promise<boolean>;
+  acceptInvite: (token: string) => Promise<void>;
   /** Status integrasi yang BENAR-BENAR aktif di server (null di mode lokal / sebelum dimuat). */
   integrations: IntegrationStatus | null;
   refreshIntegrations: () => Promise<void>;
@@ -284,9 +295,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const synced = useRef<Map<string, string> | null>(null);
   const pushing = useRef(false);
   const revRef = useRef(0);
+  /** Naik tiap kali workspace tab ini berganti: menghentikan kiriman/tarikan yang masih berjalan dari workspace lama. */
+  const wsGen = useRef(0);
   const [account, setAccount] = useState<ApiUser | null>(null);
   const accountRef = useRef<ApiUser | null>(null);
   accountRef.current = account;
+  const [workspaces, setWorkspaces] = useState<ApiWorkspace[]>([]);
   const [data, setData] = useState<Data>(initial);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [timer, setTimer] = useState<ActiveTimer | null>(null);
@@ -384,6 +398,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const forceLogout = useCallback((msg?: string) => {
     clearToken();
+    setActiveWorkspace(null);
     synced.current = null;
     setMode('local');
     setAccount(null);
@@ -397,8 +412,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let alive = true;
     (async () => {
       try {
-        const [{ user: u }, res] = await Promise.all([api.me(), api.pull()]);
-        if (alive) applyPull(res, u);
+        setActiveWorkspace(storedWorkspace());
+        const load = () => Promise.all([api.me(), api.pull()]);
+        let got: Awaited<ReturnType<typeof load>>;
+        try {
+          got = await load();
+        } catch (e) {
+          if (!(e instanceof ApiError && e.code === 'NO_WORKSPACE')) throw e;
+          setActiveWorkspace(null);
+          got = await load();
+        }
+        if (alive) applyPull(got[1], got[0].user);
       } catch (e) {
         if (!alive) return;
         if (e instanceof ApiError && e.status === 401) forceLogout('Silakan masuk lagi.');
@@ -433,7 +457,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Tandai "menyimpan" SEKARANG, bukan setelah jeda debounce, agar lencana status tidak berbohong
     // dan peringatan sebelum menutup halaman bekerja selama perubahan belum sampai ke server.
     if (!sameSnapshot(snapshot(data), synced.current)) setSyncStatus((s) => (s === 'error' ? s : 'saving'));
+    const gen = wsGen.current;
     const h = setTimeout(async () => {
+      if (gen !== wsGen.current) return;
       const next = snapshot(data);
       const prev = synced.current;
       if (!prev) return;
@@ -445,13 +471,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSyncStatus('saving');
       try {
         let last = { rev: revRef.current, prev: revRef.current };
-        for (let i = 0; i < changes.length; i += 500) last = await api.push(changes.slice(i, i + 500));
+        for (let i = 0; i < changes.length; i += 500) {
+          if (gen !== wsGen.current) return;
+          last = await api.push(changes.slice(i, i + 500));
+        }
+        if (gen !== wsGen.current) return;
         // Jika anggota lain menulis di antara, biarkan rev lama agar polling menarik perubahan mereka.
         if (last.prev === revRef.current) revRef.current = last.rev;
         synced.current = next;
         setSyncStatus('saved');
       } catch (e) {
-        if (e instanceof ApiError && e.status === 401) forceLogout('Silakan masuk lagi.');
+        if (gen !== wsGen.current || (e instanceof ApiError && e.code === 'NO_WORKSPACE')) { /* ditangani perpindahan workspace */ }
+        else if (e instanceof ApiError && e.status === 401) forceLogout('Silakan masuk lagi.');
         else if (e instanceof ApiError && e.status === 403) {
           // Server menolak karena izin: kembalikan data ke versi server.
           notify('Perubahan dibatalkan', e.message);
@@ -472,12 +503,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (mode !== 'server' || !data.loggedIn) return;
     const check = async () => {
       if (pushing.current || document.hidden || !accountRef.current) return;
+      const gen = wsGen.current;
       try {
         const { rev } = await api.rev();
+        if (gen !== wsGen.current) return;
         if (rev === revRef.current) return;
         if (!sameSnapshot(snapshot(dataRef.current), synced.current)) return; // ada perubahan lokal yang belum terkirim
         const res = await api.pull();
-        if (pushing.current || !sameSnapshot(snapshot(dataRef.current), synced.current)) return;
+        if (gen !== wsGen.current || pushing.current || !sameSnapshot(snapshot(dataRef.current), synced.current)) return;
         applyPull(res, accountRef.current);
         notify('Data diperbarui', 'Ada perubahan dari anggota tim.');
       } catch (e) {
@@ -494,11 +527,62 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (mode === 'server' && data.loggedIn) void refreshIntegrations();
     else setIntegrations(null);
-  }, [mode, data.loggedIn, refreshIntegrations]);
+  }, [mode, data.loggedIn, refreshIntegrations, account?.workspace_id]);
+
+  // ---------- Banyak workspace ----------
+  const refreshWorkspaces = useCallback(async () => {
+    try { setWorkspaces((await api.workspaces()).workspaces); } catch { /* biarkan daftar terakhir */ }
+  }, []);
+  useEffect(() => {
+    if (mode === 'server' && account) void refreshWorkspaces();
+    else setWorkspaces([]);
+  }, [mode, account?.id, account?.workspace_id, account?.role, refreshWorkspaces]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openWorkspace = useCallback(async (id: number | null) => {
+    wsGen.current++;
+    synced.current = null;
+    setActiveWorkspace(id);
+    const [{ user: u }, res] = await Promise.all([api.me(), api.pull()]);
+    setCreateTaskOpen(null);
+    setModal(null);
+    applyPull(res, u);
+  }, [applyPull]);
+
+  const switchWorkspace: Ctx['switchWorkspace'] = useCallback(async (id) => {
+    if (id === accountRef.current?.workspace_id) return true;
+    if (pushing.current || (synced.current && !sameSnapshot(snapshot(dataRef.current), synced.current))) {
+      notify('Tunggu sebentar', 'Perubahan terakhir masih disimpan. Coba lagi beberapa detik lagi.');
+      return false;
+    }
+    const before = accountRef.current?.workspace_id ?? null;
+    try {
+      await openWorkspace(id);
+      void api.setDefaultWorkspace(id).catch(() => undefined);
+      return true;
+    } catch (e) {
+      notify('Gagal membuka workspace', errMsg(e));
+      try { await openWorkspace(before); } catch { /* biarkan */ }
+      return false;
+    }
+  }, [openWorkspace, notify]);
+
+  const losing = useRef(false);
+  useEffect(() => {
+    const onLost = async () => {
+      if (losing.current || !accountRef.current) return;
+      losing.current = true;
+      notify('Akses ke workspace ini sudah berakhir', `Anda tidak lagi menjadi anggota ${accountRef.current.workspace_name}.`);
+      try { await openWorkspace(null); } catch { forceLogout('Silakan masuk lagi.'); } finally { losing.current = false; }
+    };
+    window.addEventListener('rampung:no-workspace', onLost);
+    return () => window.removeEventListener('rampung:no-workspace', onLost);
+  }, [openWorkspace, notify, forceLogout]);
 
   const enterServer = useCallback(async (call: () => Promise<{ token: string; user: ApiUser }>) => {
     const r = await call();
     setToken(r.token);
+    setActiveWorkspace(r.user.workspace_id);
+    wsGen.current++;
     setMode('server');
     try {
       applyPull(await api.pull(), r.user);
@@ -1059,7 +1143,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       patch((d) => ({ members: d.members.map((m) => (m.id === meId ? { ...m, phone: clean || undefined } : m)) }));
       notify(clean ? 'Nomor WhatsApp disimpan' : 'Nomor WhatsApp dihapus', undefined, 'success');
     },
+    setMyAvatar: async (file) => {
+      const image = await prepareAvatar(file);
+      const { url } = await api.uploadAvatar(image);
+      patch((d) => ({ members: d.members.map((m) => (m.id === meId ? { ...m, avatarUrl: url } : m)) }));
+      notify('Foto profil diperbarui', undefined, 'success');
+    },
+    removeMyAvatar: async () => {
+      await api.deleteAvatar();
+      patch((d) => ({ members: d.members.map((m) => (m.id === meId ? { ...m, avatarUrl: undefined } : m)) }));
+      notify('Foto profil dihapus');
+    },
     integrations, refreshIntegrations, refreshNow,
+    workspaces, refreshWorkspaces, switchWorkspace,
+    createWorkspace: async (name) => {
+      try {
+        const { workspace } = await api.createWorkspace(name.trim());
+        const ok = await switchWorkspace(workspace.id);
+        if (ok) notify('Workspace dibuat', `"${workspace.name}" siap dipakai. Undang tim lewat Pengaturan.`, 'success');
+        return ok;
+      } catch (e) {
+        notify('Gagal membuat workspace', errMsg(e));
+        return false;
+      }
+    },
+    leaveWorkspace: async () => {
+      const cur = accountRef.current;
+      if (!cur) return false;
+      try {
+        const r = await api.leaveWorkspace(cur.workspace_id);
+        await openWorkspace(r.defaultWorkspaceId);
+        notify('Anda keluar dari workspace', cur.workspace_name);
+        return true;
+      } catch (e) {
+        notify('Gagal keluar', errMsg(e));
+        return false;
+      }
+    },
+    acceptInvite: async (token) => {
+      const r = await api.acceptInvite(token);
+      await openWorkspace(r.workspace_id);
+      notify('Selamat bergabung', `Anda kini anggota ${r.user.workspace_name}.`, 'success');
+    },
     renameMe: async (name) => {
       const clean = name.trim();
       if (!clean) return;
@@ -1072,6 +1197,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (mode === 'server') {
         api.logout().catch(() => undefined);
         clearToken();
+        setActiveWorkspace(null);
         synced.current = null;
         setMode('local');
         setData(initial());
@@ -1092,6 +1218,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Semua nilai yang dibaca konsumen lewat konteks harus ada di daftar ini, kalau tidak komponen tidak melihat perubahannya.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const memo = useMemo(() => value, [data, toasts, timer, now, createTaskOpen, modal, account, integrations, syncStatus, mode, booting]);
+  const memo = useMemo(() => value, [data, toasts, timer, now, createTaskOpen, modal, account, integrations, syncStatus, mode, booting, workspaces]);
   return <AppCtx.Provider value={memo}>{children}</AppCtx.Provider>;
 };

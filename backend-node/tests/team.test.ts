@@ -5,6 +5,9 @@ import { app, auth, resetDb, signUp, team, roleOf, workspaceOf } from './helpers
 
 beforeEach(resetDb);
 
+const roleIn = async (userId: number, workspaceId: number) =>
+  (await prisma.workspace_members.findUnique({ where: { workspace_id_user_id: { workspace_id: BigInt(workspaceId), user_id: BigInt(userId) } } }))?.role;
+
 const get = (path: string, token: string) => request(app).get(path).set(auth(token)).timeout(4000);
 const post = (path: string, token: string, body: object = {}) => request(app).post(path).set(auth(token)).timeout(4000).send(body);
 const patch = (path: string, token: string, body: object = {}) => request(app).patch(path).set(auth(token)).timeout(4000).send(body);
@@ -44,14 +47,18 @@ describe('anggota', () => {
     await del(`/api/members/${m2.id}`, admin.token).expect(200);
   });
 
-  it('mengeluarkan anggota: sesinya dicabut dan ia dapat workspace pribadi yang bersih', async () => {
+  it('mengeluarkan anggota: akses ke workspace itu tertutup, ia dapat workspace pribadi yang bersih', async () => {
     const { owner, member } = await team();
-    await request(app).post('/api/sync').set(auth(owner.token)).send({ changes: [{ c: 'tasks', id: 't1', data: { id: 't1' } }] }).expect(200);
+    await request(app).post('/api/sync').set(auth(owner.token)).send({ changes: [{ c: 'tasks', id: 't1', data: { id: 't1', title: 'Tugas' } }] }).expect(200);
 
     await del(`/api/members/${member.id}`, owner.token).expect(200);
-    await get('/api/sync', member.token).expect(401);
-    expect(await workspaceOf(member.id)).not.toBe(owner.workspaceId);
-    expect(await roleOf(member.id)).toBe('owner');
+    const r = await request(app).get('/api/sync').set(auth(member.token)).set('X-Workspace-Id', String(owner.workspaceId)).expect(403);
+    expect(r.body.code).toBe('NO_WORKSPACE');
+    const own = await get('/api/sync', member.token).expect(200);
+    expect(own.body.collections.tasks).toEqual([]);
+    const newWsId = await workspaceOf(member.id);
+    expect(newWsId).not.toBe(owner.workspaceId);
+    expect(await roleIn(member.id, newWsId!)).toBe('owner');
   });
 
   it('tidak bisa mengeluarkan pemilik, diri sendiri, anggota workspace lain; anggota biasa ditolak', async () => {
@@ -97,10 +104,12 @@ describe('undangan', () => {
     expect(r.status).toBeLessThan(500);
   });
 
-  it('email yang sudah punya akun ditolak; undangan ulang menggantikan yang lama', async () => {
-    const { owner } = await team();
+  it('akun yang sudah ada boleh diundang, kecuali sudah anggota; undangan ulang menggantikan yang lama', async () => {
+    const { owner, member } = await team();
     await signUp('Ada', { email: 'ada@test.id' });
-    await post('/api/invites', owner.token, { email: 'ada@test.id', role: 'member' }).expect(422);
+    await post('/api/invites', owner.token, { email: 'ada@test.id', role: 'member' }).expect(201);
+    const dup = await post('/api/invites', owner.token, { email: (await prisma.users.findUnique({ where: { id: BigInt(member.id) } }))!.email, role: 'member' }).expect(422);
+    expect(dup.body.message).toContain('sudah menjadi anggota');
 
     const first = (await post('/api/invites', owner.token, { email: 'baru@test.id', role: 'member' }).expect(201)).body.token;
     const second = (await post('/api/invites', owner.token, { email: 'baru@test.id', role: 'admin' }).expect(201)).body.token;
@@ -110,11 +119,12 @@ describe('undangan', () => {
     expect(await prisma.invites.count({ where: { email: 'baru@test.id' } })).toBe(1);
   });
 
-  it('info undangan publik hanya memuat email, peran, nama workspace', async () => {
+  it('info undangan publik memuat email, peran, nama workspace, dan has_account', async () => {
     const { owner } = await team();
     const t = (await post('/api/invites', owner.token, { email: 'baru@test.id', role: 'member' }).expect(201)).body.token;
     const res = await request(app).get(`/api/invites/${t}`).expect(200);
-    expect(Object.keys(res.body).sort()).toEqual(['email', 'role', 'workspace_name']);
+    expect(Object.keys(res.body).sort()).toEqual(['email', 'has_account', 'role', 'workspace_name']);
+    expect(res.body.has_account).toBe(false);
     await request(app).get('/api/invites/tidakada').expect(404);
   });
 

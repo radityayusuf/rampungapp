@@ -2,7 +2,8 @@ import { Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { prisma } from '../db';
 import { AuthRequest } from '../types';
-import { primaryMembership } from '../services/membership';
+import { parseId } from '../validation';
+import { defaultMembership, effectiveRole, membershipOf } from '../services/membership';
 
 export const IDLE_DAYS = 30;
 
@@ -48,10 +49,27 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
       where: { id: row.user_id },
     });
 
-    const membership = user ? await primaryMembership(user.id) : null;
-    if (!user || !membership) {
+    if (!user) {
       res.status(401).json({ message: 'Sesi tidak valid. Silakan masuk lagi.' });
       return;
+    }
+
+    // Workspace dipilih per permintaan (tiap tab bisa membuka workspace berbeda); tanpa header = workspace bawaan.
+    const header = req.headers['x-workspace-id'];
+    let membership: { workspace_id: bigint; role: string } | null;
+    if (header !== undefined) {
+      const wsId = parseId(Array.isArray(header) ? header[0] : header);
+      membership = wsId === null ? null : await membershipOf(prisma, wsId, user.id);
+      if (!membership) {
+        res.status(403).json({ code: 'NO_WORKSPACE', message: 'Anda bukan anggota workspace ini lagi.' });
+        return;
+      }
+    } else {
+      membership = await defaultMembership(user);
+      if (!membership) {
+        res.status(403).json({ code: 'NO_WORKSPACE', message: 'Akun ini belum tergabung di workspace mana pun.' });
+        return;
+      }
     }
 
     // Throttle last_used_at update to every 5 minutes
@@ -73,8 +91,9 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
       email: user.email,
       email_verified_at: user.email_verified_at,
       is_superadmin: user.is_superadmin,
+      default_workspace_id: user.default_workspace_id,
       workspace_id: membership.workspace_id,
-      role: membership.role,
+      role: effectiveRole(user, membership.role),
       workspace,
     };
     req.tokenHash = hash;

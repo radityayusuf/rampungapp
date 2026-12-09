@@ -12,6 +12,7 @@ export interface AuthenticatedUser {
   email: string;
   email_verified_at: Date | null;
   is_superadmin: boolean;
+  default_workspace_id?: bigint | null;
   workspace_id: bigint;
   role: string;
   workspace?: { id: bigint; name: string; rev: bigint } | null;

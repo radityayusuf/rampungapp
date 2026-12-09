@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { prisma } from '../db';
 import { AuthRequest } from '../types';
 import { broadcastSync } from '../socket';
+import { avatarPattern } from './avatar';
 import { LIMITS, PLAN_LABEL } from '../services/plans';
 import { activeProjectCount, isActiveProject, planOf, stampWorkspaceRecord } from '../services/workspacePlan';
 import { applyChange, domainCount, loadCollections, readRecord } from '../store/translate';
@@ -36,6 +37,17 @@ const omit = (o: any, keys: string[]) => {
 
 async function existingRecord(workspaceId: bigint, collection: string, rid: string): Promise<any | null> {
   return readRecord(workspaceId, collection, rid);
+}
+
+/** Foto profil hanya boleh menunjuk berkas milik anggota itu sendiri (bukan gambar luar/pelacak). */
+function badAvatar(changes: any[]): string | null {
+  for (const ch of changes) {
+    const url = ch.c === 'members' ? ch.data?.avatarUrl : undefined;
+    if (url !== undefined && url !== null && !(typeof url === 'string' && /^u\d+$/.test(ch.id) && avatarPattern(ch.id.slice(1)).test(url))) {
+      return 'Foto profil tidak valid.';
+    }
+  }
+  return null;
 }
 
 /** Bentuk catatan yang boleh dilihat pengguna ini; null bila tidak boleh melihatnya sama sekali. */
@@ -196,6 +208,9 @@ export async function push(req: AuthRequest, res: Response): Promise<void> {
     attendances: 13, leaves: 14, automations: 15,
   };
   changes.sort((a: any, b: any) => (order[a.c] ?? 99) - (order[b.c] ?? 99));
+
+  const invalid = badAvatar(changes);
+  if (invalid) { res.status(422).json({ message: invalid }); return; }
 
   const denial = await denied(user, changes);
   if (denial) { res.status(403).json({ message: denial }); return; }

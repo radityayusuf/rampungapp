@@ -215,10 +215,28 @@ export async function submitProof(req: AuthRequest, res: Response): Promise<void
   const meta = { ...metaOf(pay), transfer: { method, senderName, note } };
 
   removeProof(pay.proof_file);
-  const updated = await prisma.payments.update({
-    where: { id: pay.id },
-    data: { status: 'submitted', proof_file: file.filename, proof_name: file.originalname.slice(0, 255), submitted_at: new Date(), meta: JSON.stringify(meta) },
-  });
+  const [updated] = await prisma.$transaction([
+    prisma.payments.update({
+      where: { id: pay.id },
+      data: { status: 'submitted', proof_file: file.filename, proof_name: file.originalname.slice(0, 255), submitted_at: new Date(), meta: JSON.stringify(meta) },
+    }),
+    prisma.payment_proofs.upsert({
+      where: { order_id: pay.id },
+      create: {
+        order_id: pay.id,
+        file_path: file.filename,
+        mime: file.mimetype || 'application/octet-stream',
+        size_bytes: BigInt(file.size || 0),
+        uploaded_by: req.user!.id,
+      },
+      update: {
+        file_path: file.filename,
+        mime: file.mimetype || 'application/octet-stream',
+        size_bytes: BigInt(file.size || 0),
+        uploaded_by: req.user!.id,
+      },
+    }),
+  ]);
   res.json(presentPayment(updated));
 }
 

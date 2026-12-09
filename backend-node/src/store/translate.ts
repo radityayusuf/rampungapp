@@ -6,6 +6,7 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../db';
 import { PLAN_LABEL, Plan, effectivePlan, sanitizeModules } from '../services/plans';
+import { effectiveRole } from '../services/membership';
 import type { AuthenticatedUser } from '../types';
 
 type Obj = Record<string, any>;
@@ -167,11 +168,11 @@ async function memberRows(wsId: bigint): Promise<Obj[]> {
     orderBy: { id: 'asc' },
     select: {
       role: true,
-      user: { select: { id: true, name: true, email: true, phone: true, title: true, is_superadmin: true, avatar_color: true } },
+      user: { select: { id: true, name: true, email: true, email_verified_at: true, phone: true, title: true, is_superadmin: true, avatar_color: true, avatar_url: true } },
     },
   });
   const result: Obj[] = rows.map((r, i) => {
-    const role = r.user.is_superadmin ? 'superadmin' : r.role;
+    const role = effectiveRole(r.user, r.role);
     const base: Obj = {
       id: `u${r.user.id}`,
       name: r.user.name,
@@ -180,9 +181,10 @@ async function memberRows(wsId: bigint): Promise<Obj[]> {
       color: r.user.avatar_color || PALETTE[i % PALETTE.length],
       email: r.user.email,
       role,
-      title: r.user.title ?? (role === 'owner' ? 'Pemilik' : role === 'admin' ? 'Admin' : 'Anggota'),
+      title: r.user.title ?? (role === 'owner' || role === 'superadmin' ? 'Pemilik' : role === 'admin' ? 'Admin' : 'Anggota'),
     };
     if (r.user.phone) base.phone = r.user.phone;
+    if (r.user.avatar_url) base.avatarUrl = r.user.avatar_url;
     return base;
   });
   const snapshots = await prisma.member_snapshots.findMany({ where: { workspace_id: wsId }, orderBy: { id: 'asc' } });
@@ -197,6 +199,7 @@ async function memberRows(wsId: bigint): Promise<Obj[]> {
       role: s.role || 'member',
       ...(s.title ? { title: s.title } : {}),
       ...(s.phone ? { phone: s.phone } : {}),
+      ...(s.avatar_url ? { avatarUrl: s.avatar_url } : {}),
     });
   }
   return result;
@@ -680,10 +683,22 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
       if (remove) return;
       const userId = numericId(rid) ?? numericId(data.id);
       if (userId) {
-        await tx.users.update({ where: { id: userId }, data: { name: str(data.name) || undefined, phone: str(data.phone) ?? null, title: str(data.title) ?? null } });
+        await tx.users.update({
+          where: { id: userId },
+          data: {
+            name: str(data.name) || undefined,
+            phone: data.phone !== undefined ? (str(data.phone) ?? null) : undefined,
+            title: data.title !== undefined ? (str(data.title) ?? null) : undefined,
+            ...(data.avatarUrl !== undefined ? { avatar_url: str(data.avatarUrl) } : {}),
+          },
+        });
       } else {
         const found = await tx.member_snapshots.findUnique({ where: { workspace_id_rid: { workspace_id: wsId, rid } } });
-        const vals = { workspace_id: wsId, rid, name: str(data.name) || 'Anggota', email: str(data.email), role: str(data.role) || 'member', phone: str(data.phone), title: str(data.title), color: str(data.color) };
+        const vals = {
+          workspace_id: wsId, rid, name: str(data.name) || 'Anggota', email: str(data.email),
+          role: str(data.role) || 'member', phone: str(data.phone), title: str(data.title),
+          color: str(data.color), avatar_url: str(data.avatarUrl),
+        };
         if (found) await tx.member_snapshots.update({ where: { id: found.id }, data: vals });
         else await tx.member_snapshots.create({ data: vals });
       }

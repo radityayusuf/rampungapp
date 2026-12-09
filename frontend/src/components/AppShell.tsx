@@ -8,7 +8,8 @@ import { go, href } from '../store/router';
 import type { ProjectView, Route } from '../types';
 import { Avatar, Logo } from './ui';
 import { NotificationPanel } from './NotificationPanel';
-import { fmtClock, fmtDate, projectPrefix } from '../lib/format';
+import { WorkspaceSwitcher } from './WorkspaceSwitcher';
+import { fmtClock, projectPrefix } from '../lib/format';
 
 /** Tampilan proyek di sidebar (sama dengan rute #/proyek/:id/:tampilan). */
 export const PROJECT_VIEWS: { key: ProjectView; label: string; icon: React.ReactNode }[] = [
@@ -62,12 +63,11 @@ const Sidebar: React.FC<{ route: Route; close: () => void }> = ({ route, close }
   const projectId = route.page === 'proyek' ? route.projectId : route.page === 'tugas' ? tasks.find((t) => t.id === route.taskId)?.projectId : undefined;
   const project = projects.find((p) => p.id === projectId);
   const view: ProjectView | undefined = route.page === 'proyek' ? route.view : undefined;
-  const planLabel = workspace.plan.charAt(0).toUpperCase() + workspace.plan.slice(1);
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-3">
       <div className="flex items-center justify-between lg:hidden">
-        <a href={href.beranda} onClick={close}><Logo /></a>
+        <a href={href.beranda} onClick={close}><Logo size={22} /></a>
         <button type="button" aria-label="Tutup menu" onClick={close} className="btn-icon border-0"><X size={18} /></button>
       </div>
 
@@ -131,10 +131,7 @@ const Sidebar: React.FC<{ route: Route; close: () => void }> = ({ route, close }
       )}
 
       <div className="mt-auto flex flex-col gap-2 border-t border-line-soft pt-3">
-        <button type="button" onClick={() => { setModal('pricing'); close(); }} className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-line bg-white px-3 py-2 text-left shadow-[0_1px_2px_rgba(16,24,40,.04)] hover:border-line-strong">
-          <span className="min-w-0"><span className="block truncate text-[13px] font-bold">{workspace.name}</span><span className="block text-xs text-arang-muted">Paket {planLabel}{workspace.planUntil ? ` · s.d. ${fmtDate(workspace.planUntil.slice(0, 10))}` : ''}</span></span>
-          <ChevronDown size={15} className="text-arang-muted" />
-        </button>
+        <WorkspaceSwitcher onDone={close} />
         <SyncBadge />
       </div>
     </div>
@@ -212,7 +209,7 @@ const TopBar: React.FC<{ route: Route; openMenu: () => void }> = ({ route, openM
   return (
     <header className="sticky top-0 z-40 flex h-14 items-center gap-1.5 border-b border-line bg-white/95 px-3 backdrop-blur sm:px-4">
       <button type="button" aria-label="Buka menu" onClick={openMenu} className="btn-icon border-0 lg:hidden"><Menu size={18} /></button>
-      <a href={href.beranda} aria-label="Rampung — beranda" className="mr-1 flex items-center rounded-lg px-1 py-1 hover:bg-line-soft"><span className="sm:hidden"><Logo size={28} onlyMark /></span><span className="hidden sm:inline"><Logo size={26} /></span></a>
+      <a href={href.beranda} aria-label="Rampung — beranda" className="mr-1 flex items-center rounded-lg px-1 py-1 hover:bg-line-soft"><span className="sm:hidden"><Logo size={24} onlyMark /></span><span className="hidden sm:inline"><Logo size={22} /></span></a>
 
       <nav aria-label="Navigasi utama" className="hidden items-center gap-0.5 lg:flex">
         <TopLink to={href.tugasSaya} active={route.page === 'tugas-saya'}>Pekerjaan Saya</TopLink>
