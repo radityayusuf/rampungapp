@@ -24,6 +24,11 @@ const DOMAIN = [
 ] as const;
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+/** Awalan kunci tiket: huruf besar/angka, diawali huruf, 2–10 karakter. Nilai lain diabaikan (kembali dihitung dari nama). */
+const ticketKey = (v: unknown): string | null => {
+  const k = typeof v === 'string' ? v.trim().toUpperCase() : '';
+  return /^[A-Z][A-Z0-9]{1,9}$/.test(k) ? k : null;
+};
 const num = (v: unknown): number | null => {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
   if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
@@ -409,6 +414,7 @@ export async function loadCollections(wsId: bigint): Promise<{ collections: Reco
     spaceId: p.space?.rid ?? (p.space_id ? String(p.space_id) : ''),
     name: p.name,
     shortName: p.short_name ?? p.name,
+    ...(p.ticket_key ? { key: p.ticket_key } : {}),
     description: p.description ?? '',
     ...(p.client_id ? { clientId: p.client_id } : {}),
     budget: dec(p.budget),
@@ -724,6 +730,7 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
         workspace_id: wsId, rid, space_id: spaceId,
         name: str(data.name) || found?.name || 'Proyek',
         short_name: data.shortName !== undefined ? str(data.shortName) : found?.short_name ?? null,
+        ticket_key: data.key !== undefined ? ticketKey(data.key) : found?.ticket_key ?? null,
         description: data.description !== undefined ? str(data.description) : found?.description ?? null,
         status: data.status !== undefined ? projectStatus(data.status) : found?.status ?? 'active',
         start_date: data.startDate !== undefined ? isoDate(data.startDate) : found?.start_date ?? null,

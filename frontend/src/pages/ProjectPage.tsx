@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar as CalendarIcon, CheckSquare, ChevronLeft, ChevronRight, Download, MessageSquare, Paperclip, Plus, Search, Sparkles, Trash2, X, Zap } from 'lucide-react';
+import { Calendar as CalendarIcon, CheckSquare, ChevronLeft, ChevronRight, Download, MessageSquare, Paperclip, Pencil, Plus, Search, Settings2, Sparkles, X, Zap } from 'lucide-react';
+import { ProjectSettingsDialog } from '../components/ProjectSettingsDialog';
 import { useApp } from '../store/AppContext';
 import { useIsMobile } from '../lib/useMedia';
 import { go, href } from '../store/router';
@@ -471,6 +472,7 @@ const DeleteProjectDialog: React.FC<{ projectId: string; onClose: () => void }> 
 export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = ({ projectId, view }) => {
   const { projects, tasks, users, me, openCreateTask, setModal, workspace, automations, clients, notify, mode, taskKey, canManage } = useApp();
   const [removing, setRemoving] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [q, setQ] = useState('');
   const [who, setWho] = useState('all');
   const [prio, setPrio] = useState('all');
@@ -554,7 +556,10 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
         </nav>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-1">
-            <h1 className="page-title">{PROJECT_VIEWS.find((v) => v.key === view)?.label ?? 'Papan'} · {p.name}</h1>
+            <div className="group flex min-w-0 items-center gap-2">
+              <h1 className="page-title min-w-0">{PROJECT_VIEWS.find((v) => v.key === view)?.label ?? 'Papan'} · {p.name}</h1>
+              <button type="button" aria-label="Ubah nama proyek" title="Ubah nama & detail proyek" onClick={() => setEditing(true)} className="btn-icon h-8 w-8 shrink-0 border-0 text-arang-muted opacity-60 transition-opacity hover:text-brand group-hover:opacity-100 focus-visible:opacity-100"><Pencil size={15} /></button>
+            </div>
             <span className="eyebrow">{client ? client.company : 'Proyek internal'} · tenggat {fmtDate(p.dueDate)} · {pct(done, all.length)}% rampung ({done}/{all.length})</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -562,7 +567,7 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
             <button type="button" className="btn btn-outline btn-sm" onClick={handleExportCsv} title="Ekspor daftar tugas ke CSV/Excel"><Download size={14} />Ekspor CSV</button>
             <button type="button" className="btn btn-outline btn-sm" onClick={handleAiSummary}><Sparkles size={14} />Ringkas AI</button>
             {canManage && workspace.plan !== 'gratis' && <button type="button" className="btn btn-outline btn-sm" onClick={() => setModal('automation')}><Zap size={14} />Otomasi · {automations.filter((a) => a.isActive).length}</button>}
-            {canManage && <button type="button" className="btn btn-outline btn-sm text-danger" onClick={() => setRemoving(true)}><Trash2 size={14} />Hapus proyek</button>}
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => setEditing(true)}><Settings2 size={14} />Pengaturan</button>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => openCreateTask({ projectId })}><Plus size={15} />Tugas baru</button>
           </div>
         </div>
@@ -621,6 +626,7 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
       {view === 'tabel' && <TableView tasks={list} />}
       {view === 'docs' && <Docs key={p.id} projectId={p.id} />}
 
+      {editing && <ProjectSettingsDialog projectId={p.id} onClose={() => setEditing(false)} onDelete={() => { setEditing(false); setRemoving(true); }} />}
       {removing && <DeleteProjectDialog projectId={p.id} onClose={() => setRemoving(false)} />}
 
       <Modal open={aiModal} onClose={() => setAiModal(false)} title={`Analisis & Ringkasan AI: ${p.name}`} footer={<button type="button" className="btn btn-primary" onClick={() => setAiModal(false)}>Tutup</button>}>

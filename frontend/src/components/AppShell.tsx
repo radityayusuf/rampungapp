@@ -9,7 +9,7 @@ import type { ProjectView, Route } from '../types';
 import { Avatar, Logo } from './ui';
 import { NotificationPanel } from './NotificationPanel';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
-import { fmtClock, projectPrefix } from '../lib/format';
+import { fmtClock, projectKey } from '../lib/format';
 
 /** Tampilan proyek di sidebar (sama dengan rute #/proyek/:id/:tampilan). */
 export const PROJECT_VIEWS: { key: ProjectView; label: string; icon: React.ReactNode }[] = [
@@ -46,12 +46,12 @@ const SyncBadge: React.FC = () => {
   return <span className="px-3 pt-1 text-xs font-medium" style={{ color }} role="status">● {text}</span>;
 };
 
-const ProjectHeader: React.FC<{ name: string; shortName: string; clientName?: string }> = ({ name, shortName, clientName }) => (
+const ProjectHeader: React.FC<{ name: string; ticketKey: string; clientName?: string }> = ({ name, ticketKey, clientName }) => (
   <div className="flex items-center gap-3 px-3 pb-3 pt-1">
     <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-sm font-extrabold text-white shadow-sm" style={{ background: 'linear-gradient(135deg,#0F9D8A,#0B5F54)' }}>{name.trim().charAt(0).toUpperCase()}</span>
     <div className="min-w-0 leading-tight">
       <div className="truncate text-sm font-bold text-arang">{name}</div>
-      <div className="truncate text-xs text-arang-muted">{clientName ?? 'Proyek internal'} · {projectPrefix(shortName)}</div>
+      <div className="truncate text-xs text-arang-muted">{clientName ?? 'Proyek internal'} · {ticketKey}</div>
     </div>
   </div>
 );
@@ -75,7 +75,7 @@ const Sidebar: React.FC<{ route: Route; close: () => void }> = ({ route, close }
         <>
           <div className="flex flex-col gap-1">
             <a href={href.dashboard} onClick={close} className="px-3 pb-2 text-xs font-semibold text-arang-muted hover:text-brand">← Semua proyek</a>
-            <ProjectHeader name={project.name} shortName={project.shortName} clientName={clients.find((c) => c.id === project.clientId)?.company} />
+            <ProjectHeader name={project.name} ticketKey={projectKey(project)} clientName={clients.find((c) => c.id === project.clientId)?.company} />
           </div>
           <nav aria-label="Navigasi proyek" className="flex flex-col gap-0.5">
             <span className="section-label">PERENCANAAN &amp; PELAKSANAAN</span>

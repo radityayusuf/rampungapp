@@ -73,6 +73,8 @@ export interface Project {
   spaceId: string;
   name: string;
   shortName: string;
+  /** Awalan kunci tiket yang dibekukan (mis. DA22). Kosong = dihitung dari nama proyek. */
+  key?: string;
   description: string;
   clientId?: string;
   budget: number; // Rupiah
