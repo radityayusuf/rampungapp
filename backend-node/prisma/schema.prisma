@@ -324,6 +324,8 @@ model projects {
   space_id              BigInt?       @db.UnsignedBigInt
   name                  String        @db.VarChar(200)
   short_name            String?       @map("short_name") @db.VarChar(80)
+  /// Awalan kunci tiket (mis. DA22 → DA22-7). Tetap walau nama proyek diganti; null = dihitung dari nama.
+  ticket_key            String?       @map("ticket_key") @db.VarChar(10)
   description           String?       @db.Text
   status                ProjectStatus @default(active)
   owner_id              BigInt?       @db.UnsignedBigInt
@@ -956,7 +958,7 @@ model payments {
 
   workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
   plan plans @relation(fields: [plan_id], references: [id], onDelete: Restrict)
-  proof payment_proofs[]
+  proof payment_proofs?
   @@index([workspace_id, status], map: "billing_orders_workspace_id_status_index")
   @@index([status, created_at], map: "billing_orders_status_created_at_index")
   @@index([expires_at], map: "billing_orders_expires_at_index")

@@ -215,38 +215,45 @@ export async function submitProof(req: AuthRequest, res: Response): Promise<void
   const meta = { ...metaOf(pay), transfer: { method, senderName, note } };
 
   removeProof(pay.proof_file);
-  const [updated] = await prisma.$transaction([
-    prisma.payments.update({
+  const updated = await prisma.$transaction(async (tx) => {
+    const u = await tx.payments.update({
       where: { id: pay.id },
       data: { status: 'submitted', proof_file: file.filename, proof_name: file.originalname.slice(0, 255), submitted_at: new Date(), meta: JSON.stringify(meta) },
-    }),
-    prisma.payment_proofs.upsert({
+    });
+    // Bukti juga dicatat sebagai baris tersendiri untuk verifikasi & audit.
+    await tx.payment_proofs.upsert({
       where: { order_id: pay.id },
       create: {
         order_id: pay.id,
         file_path: file.filename,
-        mime: file.mimetype || 'application/octet-stream',
-        size_bytes: BigInt(file.size || 0),
+        mime: (file.mimetype || 'application/octet-stream').slice(0, 80),
+        size_bytes: BigInt(file.size),
         uploaded_by: req.user!.id,
       },
       update: {
         file_path: file.filename,
-        mime: file.mimetype || 'application/octet-stream',
-        size_bytes: BigInt(file.size || 0),
+        mime: (file.mimetype || 'application/octet-stream').slice(0, 80),
+        size_bytes: BigInt(file.size),
         uploaded_by: req.user!.id,
+        verified_by: null,
+        verified_at: null,
+        rejection_reason: null,
       },
-    }),
-  ]);
+    });
+    return u;
+  });
   res.json(presentPayment(updated));
 }
 
 export async function getOwnProof(req: AuthRequest, res: Response): Promise<void> {
   const pay = await ownPayment(req);
-  if (!pay?.proof_file) {
+  const proof = pay ? await prisma.payment_proofs.findUnique({ where: { order_id: pay.id } }) : null;
+  const stored = proof?.file_path ?? pay?.proof_file;
+  if (!pay || !stored) {
     res.status(404).json({ message: 'Bukti pembayaran tidak ditemukan.' });
     return;
   }
-  sendProof(res, pay.proof_file, pay.proof_name);
+  sendProof(res, stored, pay.proof_name);
 }
 
 /** Batalkan tagihan yang belum diverifikasi (mis. salah memilih paket). */

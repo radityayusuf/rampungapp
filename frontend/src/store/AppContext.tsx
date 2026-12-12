@@ -7,10 +7,12 @@ import type {
 import { getPlanCatalog } from '../lib/plans';
 import { addDays, buildTaskKeys, fmtClock, fmtDate, nextTaskNum, relDay, todayISO, uid, errMsg } from '../lib/format';
 import { TEMPLATES } from '../lib/templates';
-import { prepareAvatar } from '../lib/image';
+import type { TemplateTask } from '../lib/templates';
 import { PLAN_RANK, STATUS } from '../lib/meta';
-import { ApiError, api, clearToken, getToken, setActiveWorkspace, setToken, storedWorkspace } from '../lib/api';
+import { ApiError, api, clearToken, getToken, setToken, setActiveWorkspace, storedWorkspace } from '../lib/api';
 import type { ApiUser, ApiWorkspace, Change, IntegrationStatus, PullResult } from '../lib/api';
+import { prepareAvatar } from '../lib/image';
+import toast from 'react-hot-toast';
 
 /** Kunci penyimpanan mode lokal lama; dibersihkan saat aplikasi dimuat. */
 const LEGACY_LOCAL_KEY = 'rampung_v2';
@@ -136,7 +138,7 @@ export interface Toast {
   id: number;
   title: string;
   body?: string;
-  tone: 'info' | 'success' | 'wa';
+  tone: 'info' | 'success' | 'wa' | 'error' | 'danger';
 }
 
 interface ActiveTimer {
@@ -202,11 +204,14 @@ interface Ctx extends Data {
 
   // proyek
   /** null bila ditolak (mis. batas proyek aktif paket Gratis). */
-  createProject: (p: Partial<Project> & { name: string }, templateKey?: string) => Project | null;
+  createProject: (p: Partial<Project> & { name: string }, template?: string | TemplateTask[]) => Project | null;
   updateProject: (id: string, patch: Partial<Project>) => void;
   /** Hanya pemilik/admin. Catatan jam kerja, pengeluaran, dan invoice tetap disimpan. */
   deleteProject: (id: string) => boolean;
   createSpace: (name: string) => string;
+  updateSpace: (id: string, patch: { name?: string; description?: string }) => void;
+  /** Proyek di dalamnya tetap ada dan pindah ke grup "Lainnya". */
+  deleteSpace: (id: string) => void;
 
   // timer
   timer: ActiveTimer | null;
@@ -350,11 +355,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const patch = useCallback((fn: (d: Data) => Partial<Data>) => setData((d) => ({ ...d, ...fn(d) })), []);
 
-  const dismissToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  const dismissToast = useCallback((_id: number) => { /* react-hot-toast handles dismissal */ }, []);
   const notify = useCallback((title: string, body?: string, tone: Toast['tone'] = 'info') => {
-    const id = toastSeq.current++;
-    setToasts((t) => [...t.slice(-3), { id, title, body, tone }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4500);
+    const msg = body ? `${title} ${body}` : title;
+    const t = tone as string;
+    if (t === 'success') {
+      toast.success(msg, { style: { background: '#0F9D8A', color: '#fff', fontWeight: 600 }, iconTheme: { primary: '#fff', secondary: '#0F9D8A' } });
+    } else if (t === 'danger' || t === 'error') {
+      toast.error(msg, { style: { background: '#DC2626', color: '#fff', fontWeight: 600 }, iconTheme: { primary: '#fff', secondary: '#DC2626' } });
+    } else {
+      toast(msg, { style: { background: '#1F2933', color: '#fff', fontWeight: 500 } });
+    }
   }, []);
 
   const meId = account ? `u${account.id}` : '';
@@ -614,7 +625,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const createTask: Ctx['createTask'] = (t) => {
     const nowIso = new Date().toISOString();
     const full: Task = {
-      id: uid('t'), description: '', status: 'todo', priority: 'medium', assigneeId: me.id, watcherIds: [], label: 'Manajemen',
+      id: uid('t'), description: '', status: 'todo', priority: 'medium', assigneeId: me.id, watcherIds: [], label: '',
       startDate: todayISO(), dueDate: relDay(3), loggedSeconds: 0, subtasks: [], dependencies: [], attachments: [],
       createdBy: me.id, createdAt: nowIso, updatedAt: nowIso, ...t,
     };
@@ -786,7 +797,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // ---------- Proyek ----------
-  const createProject: Ctx['createProject'] = (p, templateKey) => {
+  const createProject: Ctx['createProject'] = (p, template) => {
     // Sama dengan batas di server (diatur Superadmin); server tetap menjadi penentu akhir.
     const maxProjects = getPlanCatalog().plans.find((x) => x.key === data.workspace.plan)?.limits.activeProjects ?? null;
     if (maxProjects !== null && data.projects.filter((x) => x.status !== 'completed').length >= maxProjects) {
@@ -803,9 +814,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       memberIds: [me.id], clientPortalEnabled: false, ...p,
       spaceId: p.spaceId || '',
     };
-    const tpl = TEMPLATES.find((x) => x.key === templateKey);
+    const tplTasks = Array.isArray(template) ? template : TEMPLATES.find((x) => x.key === template)?.tasks ?? [];
     const nowIso = new Date().toISOString();
-    const fromTemplate: Task[] = (tpl?.tasks ?? []).map((t) => ({
+    const fromTemplate: Task[] = tplTasks.map((t) => ({
       id: uid('t'), projectId: full.id, title: t.title, description: '', status: 'todo', priority: t.priority, assigneeId: me.id, watcherIds: [], label: t.label,
       startDate: addDays(full.startDate, t.startDay), dueDate: addDays(full.startDate, t.endDay), isMilestone: t.milestone, loggedSeconds: 0,
       subtasks: (t.subtasks ?? []).map((title) => ({ id: uid('st'), title, completed: false, assigneeId: me.id })),
@@ -849,6 +860,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     patch((d) => ({ spaces: [...d.spaces, { id, name, description: '' }] }));
     notify('Space ditambahkan', name, 'success');
     return id;
+  };
+  const updateSpace: Ctx['updateSpace'] = (id, p) => {
+    if (!manage()) return;
+    patch((d) => ({ spaces: d.spaces.map((s) => (s.id === id ? { ...s, ...p } : s)) }));
+    notify('Space diperbarui', undefined, 'success');
+  };
+  const deleteSpace: Ctx['deleteSpace'] = (id) => {
+    if (!manage()) return;
+    patch((d) => ({
+      spaces: d.spaces.filter((s) => s.id !== id),
+      projects: d.projects.map((p) => (p.spaceId === id ? { ...p, spaceId: '' } : p)),
+    }));
+    notify('Space dihapus', 'Proyeknya tetap ada di grup Lainnya.');
   };
 
   // ---------- Timer ----------
@@ -1202,9 +1226,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setMode('local');
         setData(initial());
       } else patch(() => ({ loggedIn: false }));
+      notify('Anda telah keluar', 'Sampai jumpa lagi!', 'success');
     },
     createTask, taskKey, updateTask, canDeleteTask, deleteTask, moveTask, toggleSubtask, addSubtask, deleteSubtask, addComment, addAttachment, deleteAttachment, uploadAttachment,
-    createProject, updateProject, deleteProject, createSpace,
+    createProject, updateProject, deleteProject, createSpace, updateSpace, deleteSpace,
     timer, timerSeconds, startTimer, stopTimer, addTimeEntry, canEditTime, updateTimeEntry, deleteTimeEntry,
     toggleModule, updateWorkspace, canUseModule,
     addClient, updateClient, deleteClient, createDeal, moveDeal, updateDeal, deleteDeal, createInvoice, updateInvoice, setInvoiceStatus, markInvoicePaid, addExpense, updateExpense, deleteExpense,

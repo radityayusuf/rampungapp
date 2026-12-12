@@ -73,6 +73,8 @@ export interface Project {
   spaceId: string;
   name: string;
   shortName: string;
+  /** Awalan kunci tiket yang dibekukan (mis. DA22). Kosong = dihitung dari nama proyek. */
+  key?: string;
   description: string;
   clientId?: string;
   budget: number; // Rupiah
@@ -262,14 +264,17 @@ export type Route =
   | { page: 'beranda' }
   | { page: 'tugas-saya' }
   | { page: 'inbox' }
-  | { page: 'dashboard' }
-  | { page: 'proyek'; projectId: string; view: ProjectView }
+  | { page: 'dashboard'; projectId?: string; view?: ProjectView }
   | { page: 'tugas'; taskId: string }
   | { page: 'time' }
   | { page: 'crm'; tab: 'pipeline' | 'klien' | 'portal' }
   | { page: 'keuangan' }
   | { page: 'sdm' }
   | { page: 'pengaturan' }
+  | { page: 'anggota' }
+  | { page: 'otomasi' }
+  | { page: 'space' }
+  | { page: 'template' }
   | { page: 'integrasi' }
   | { page: 'gabung'; token: string }
   | { page: 'portal'; token: string }

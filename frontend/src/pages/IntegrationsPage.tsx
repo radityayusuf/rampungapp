@@ -3,10 +3,13 @@ import { CalendarDays, Copy, MessageCircle, QrCode, Send, Sparkles, Trash2, Webh
 import { useApp } from '../store/AppContext';
 import { Empty, Field, PageHeader, Pill } from '../components/ui';
 import { API_BASE, api } from '../lib/api';
-import type { ApiToken } from '../lib/api';
+import type { ApiToken, ApiIntegrationLog } from '../lib/api';
 import { buildIcs, downloadFile } from '../lib/ics';
-import { errMsg, fmtDateLong } from '../lib/format';
+import { errMsg, fmtDateLong, timeAgo } from '../lib/format';
 import { href } from '../store/router';
+import { WebhookEndpoints } from '../components/WebhookEndpoints';
+import { Select } from '../components/Select';
+import { confirmDialog } from '../components/Confirm';
 
 /** Lencana status yang mencerminkan kenyataan di server, bukan klaim tetap. */
 const Status: React.FC<{ state: 'on' | 'off' | 'warn' | 'unknown'; children: React.ReactNode }> = ({ state, children }) => {
@@ -28,10 +31,13 @@ export const IntegrationsPage: React.FC = () => {
   const [webhookService, setWebhookService] = useState<'slack' | 'discord'>('discord');
   const [webhookBusy, setWebhookBusy] = useState(false);
   const [webhookErr, setWebhookErr] = useState('');
+  const [logs, setLogs] = useState<ApiIntegrationLog[]>([]);
   const server = mode === 'server';
 
   const load = useCallback(() => { if (server) api.tokens().then((r) => setTokens(r.tokens)).catch(() => undefined); }, [server]);
+  const loadLogs = useCallback(() => { if (server && canManage) api.integrationLogs().then((r) => setLogs(r.logs)).catch(() => undefined); }, [server, canManage]);
   useEffect(load, [load]);
+  useEffect(() => { loadLogs(); }, [loadLogs]);
   useEffect(() => { void refreshIntegrations(); }, [refreshIntegrations]);
 
   if (!workspace.enabledModules.integrations) {
@@ -159,7 +165,7 @@ export const IntegrationsPage: React.FC = () => {
             {tokens.map((t) => (
               <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-3 text-sm">
                 <span><strong>{t.name}</strong> <span className="text-arang-muted">· dibuat {fmtDateLong(t.created_at.slice(0, 10))}</span></span>
-                <button type="button" aria-label={`Hapus token ${t.name}`} className="btn-icon" onClick={() => api.deleteToken(t.id).then(load).catch((ex) => notify('Gagal', errMsg(ex)))}><Trash2 size={15} /></button>
+                <button type="button" aria-label={`Hapus token ${t.name}`} className="btn-icon" onClick={() => confirmDialog(`Hapus token "${t.name}"?`).then(async (ok) => { if (!ok) return; try { await api.deleteToken(t.id); notify('Token dihapus'); load(); } catch(ex) { notify('Gagal', errMsg(ex)); } })}><Trash2 size={15} /></button>
               </div>
             ))}
             <div className="flex flex-col gap-1.5">
@@ -182,12 +188,32 @@ export const IntegrationsPage: React.FC = () => {
         {!server ? <span className="text-sm text-arang-muted">Tersedia setelah masuk dengan akun.</span> : !canManage ? <span className="text-sm text-arang-muted">Hanya pemilik atau admin yang dapat mengirim webhook.</span> : (
           <form onSubmit={testWebhook} className="flex flex-col gap-3">
             <div className="flex flex-wrap items-end gap-3">
-              <div className="w-40"><Field label="Layanan" htmlFor="wh-srv"><select id="wh-srv" className="input input-sm h-11" value={webhookService} onChange={(e) => setWebhookService(e.target.value as 'slack' | 'discord')}><option value="discord">Discord</option><option value="slack">Slack</option></select></Field></div>
+              <div className="w-40"><Field label="Layanan" htmlFor="wh-srv"><Select id="wh-srv" className="input input-sm h-11" value={webhookService} onChange={(e) => setWebhookService(e.target.value as 'slack' | 'discord')}><option value="discord">Discord</option><option value="slack">Slack</option></Select></Field></div>
               <div className="min-w-[280px] flex-1"><Field label="Incoming Webhook URL" htmlFor="wh-url"><input id="wh-url" required type="url" className="input input-sm h-11 font-mono text-xs" placeholder={webhookService === 'discord' ? 'https://discord.com/api/webhooks/...' : 'https://hooks.slack.com/services/...'} value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} /></Field></div>
               <button type="submit" disabled={webhookBusy || !webhookUrl.trim()} className="btn btn-primary h-11"><Send size={15} />{webhookBusy ? 'Mengirim...' : 'Kirim pesan uji'}</button>
             </div>
             {webhookErr && <span role="alert" className="text-sm font-semibold" style={{ color: '#B42318' }}>{webhookErr}</span>}
           </form>
+        )}
+      </section>
+
+      <WebhookEndpoints server={server} canManage={canManage} />
+
+      <section className="card flex flex-col gap-3 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="card-title">Log integrasi</h2>
+          {server && canManage && <button type="button" className="btn btn-outline btn-sm" onClick={loadLogs}>Muat ulang</button>}
+        </div>
+        {!server ? <span className="text-sm text-arang-muted">Log tersedia setelah masuk dengan akun.</span> : !canManage ? <span className="text-sm text-arang-muted">Hanya pemilik atau admin yang dapat melihat log.</span> : !logs.length ? <span className="text-sm text-arang-muted">Belum ada aktivitas integrasi.</span> : (
+          <div className="flex flex-col">
+            {logs.map((l) => (
+              <div key={l.id} className="flex flex-wrap items-center gap-2 border-t border-line-soft py-2 text-sm first:border-0 first:pt-0">
+                <Pill bg={l.status === 'ok' || l.status === 'accepted' ? '#E3F3F0' : '#FDECEA'} fg={l.status === 'ok' || l.status === 'accepted' ? '#0B5F54' : '#B42318'} className="font-bold">{l.provider}</Pill>
+                <span className="min-w-0 flex-1 text-arang-body">{l.message || l.status}</span>
+                <span className="text-xs text-arang-muted">{timeAgo(l.createdAt ?? '')}</span>
+              </div>
+            ))}
+          </div>
         )}
       </section>
     </div>

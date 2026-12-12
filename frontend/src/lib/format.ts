@@ -67,8 +67,15 @@ export const projectPrefix = (name?: string): string => {
  * Tugas baru menyimpan `num`; tugas lama tanpa `num` diberi nomor 1..n menurut waktu pembuatan,
  * dan nomor baru selalu dilanjutkan di atas keduanya sehingga tidak pernah bentrok.
  */
-export function buildTaskKeys(tasks: { id: string; projectId: string; num?: number; createdAt: string }[], projects: { id: string; shortName: string; name: string }[]): Map<string, string> {
-  const prefix = new Map(projects.map((p) => [p.id, projectPrefix(p.shortName?.trim().includes(' ') ? p.shortName : p.name?.trim().includes(' ') ? p.name : p.shortName || p.name)]));
+/** Awalan kunci tiket sebuah proyek: kunci yang dibekukan, atau dihitung dari namanya. */
+export const projectKey = (p: { shortName?: string; name?: string; key?: string }): string =>
+  p.key || projectPrefix(p.shortName?.trim().includes(' ') ? p.shortName : p.name?.trim().includes(' ') ? p.name : p.shortName || p.name);
+
+/** Kunci tiket yang sah: diawali huruf, 2–10 huruf besar/angka. */
+export const isValidProjectKey = (k: string) => /^[A-Z][A-Z0-9]{1,9}$/.test(k);
+
+export function buildTaskKeys(tasks: { id: string; projectId: string; num?: number; createdAt: string }[], projects: { id: string; shortName: string; name: string; key?: string }[]): Map<string, string> {
+  const prefix = new Map(projects.map((p) => [p.id, projectKey(p)]));
   const byProject = new Map<string, typeof tasks>();
   for (const t of tasks) byProject.set(t.projectId, [...(byProject.get(t.projectId) ?? []), t]);
   const out = new Map<string, string>();

@@ -24,6 +24,11 @@ const DOMAIN = [
 ] as const;
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+/** Awalan kunci tiket: huruf besar/angka, diawali huruf, 2–10 karakter. Nilai lain diabaikan (kembali dihitung dari nama). */
+const ticketKey = (v: unknown): string | null => {
+  const k = typeof v === 'string' ? v.trim().toUpperCase() : '';
+  return /^[A-Z][A-Z0-9]{1,9}$/.test(k) ? k : null;
+};
 const num = (v: unknown): number | null => {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
   if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
@@ -409,6 +414,7 @@ export async function loadCollections(wsId: bigint): Promise<{ collections: Reco
     spaceId: p.space?.rid ?? (p.space_id ? String(p.space_id) : ''),
     name: p.name,
     shortName: p.short_name ?? p.name,
+    ...(p.ticket_key ? { key: p.ticket_key } : {}),
     description: p.description ?? '',
     ...(p.client_id ? { clientId: p.client_id } : {}),
     budget: dec(p.budget),
@@ -621,6 +627,16 @@ async function syncTaskAttachments(tx: Tx, wsId: bigint, taskId: bigint, attachm
   if (removeIds.length) await tx.uploads.updateMany({ where: { id: { in: removeIds } }, data: { task_id: null } });
 }
 
+/** Samakan pivot label dengan teks label pada tugas (kontrak sync tetap teks tunggal). */
+async function syncTaskLabelPivot(tx: Tx, wsId: bigint, taskId: bigint, labelName: unknown) {
+  await tx.task_label_pivot.deleteMany({ where: { task_id: taskId } });
+  const name = typeof labelName === 'string' ? labelName.trim().slice(0, 80) : '';
+  if (!name) return;
+  let label = await tx.task_labels.findFirst({ where: { workspace_id: wsId, name } });
+  if (!label) label = await tx.task_labels.create({ data: { workspace_id: wsId, name } });
+  await tx.task_label_pivot.create({ data: { task_id: taskId, label_id: label.id } }).catch(() => undefined);
+}
+
 async function syncSubtasks(tx: Tx, wsId: bigint, parent: any, subtasks: unknown, projectId: bigint | null) {
   const list = arr(subtasks).map(asObj);
   const keepRids = list.map((s) => str(s.id)).filter(Boolean) as string[];
@@ -724,6 +740,7 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
         workspace_id: wsId, rid, space_id: spaceId,
         name: str(data.name) || found?.name || 'Proyek',
         short_name: data.shortName !== undefined ? str(data.shortName) : found?.short_name ?? null,
+        ticket_key: data.key !== undefined ? ticketKey(data.key) : found?.ticket_key ?? null,
         description: data.description !== undefined ? str(data.description) : found?.description ?? null,
         status: data.status !== undefined ? projectStatus(data.status) : found?.status ?? 'active',
         start_date: data.startDate !== undefined ? isoDate(data.startDate) : found?.start_date ?? null,
@@ -735,6 +752,10 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
         client_portal_enabled: data.clientPortalEnabled !== undefined ? bool(data.clientPortalEnabled) : found?.client_portal_enabled ?? false,
       };
       const row = found ? await tx.projects.update({ where: { id: found.id }, data: vals }) : await tx.projects.create({ data: vals });
+      if (!found) {
+        // Proyek baru selalu mulai dari tampilan papan; tampilan terakhir disimpan di project_views.
+        await tx.project_views.create({ data: { project_id: row.id, type: 'kanban', position: 0 } }).catch(() => undefined);
+      }
       if (data.memberIds !== undefined) await syncProjectMembers(tx, row.id, data.memberIds);
       return;
     }
@@ -756,6 +777,7 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
         completed_at: isoTime(data.completedAt) ? new Date(isoTime(data.completedAt)!) : null,
       };
       const row = found ? await tx.tasks.update({ where: { id: found.id }, data: vals }) : await tx.tasks.create({ data: vals });
+      await syncTaskLabelPivot(tx, wsId, row.id, vals.label);
       // watchers
       await tx.task_watchers.deleteMany({ where: { task_id: row.id } });
       for (const w of arr(data.watcherIds)) {
@@ -778,9 +800,28 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
       if (remove) { await tx.task_comments.deleteMany({ where }); return; }
       const found = await tx.task_comments.findFirst({ where });
       const taskId = (await resolveRid(tx, 'task', data.taskId)) ?? found?.task_id ?? null;
-      const vals = { workspace_id: wsId, task_id: taskId, user_id: (await resolveUser(data.userId)) ?? uid ?? 0n, body: str(data.content) ?? '', rid };
-      if (found) await tx.task_comments.update({ where: { id: found.id }, data: vals });
-      else await tx.task_comments.create({ data: vals });
+      const authorId = (await resolveUser(data.userId)) ?? uid ?? 0n;
+      const vals = { workspace_id: wsId, task_id: taskId, user_id: authorId, body: str(data.content) ?? '', rid };
+      const row = found ? await tx.task_comments.update({ where: { id: found.id }, data: vals }) : await tx.task_comments.create({ data: vals });
+      // Mention dicatat relasional mengikuti aturan yang sama seperti frontend (@namaDepan).
+      await tx.comment_mentions.deleteMany({ where: { comment_id: row.id } });
+      const bodyText = vals.body;
+      if (bodyText.includes('@')) {
+        const members = await tx.workspace_members.findMany({
+          where: { workspace_id: wsId },
+          select: { user_id: true, user: { select: { name: true } } },
+        });
+        const lower = bodyText.toLowerCase();
+        const ids = members
+          .filter((m) => m.user_id !== authorId && lower.includes('@' + m.user.name.trim().split(/\s+/)[0].toLowerCase()))
+          .map((m) => m.user_id);
+        if (ids.length) {
+          await tx.comment_mentions.createMany({
+            data: ids.map((user_id) => ({ comment_id: row.id, mentioned_user_id: user_id })),
+            skipDuplicates: true,
+          }).catch(() => undefined);
+        }
+      }
       return;
     }
     case 'activities': {
@@ -917,7 +958,10 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
       const found = await tx.leave_requests.findFirst({ where });
       const userId = (await resolveUser(data.userId)) ?? uid ?? 0n;
       let employee = await tx.employees.findFirst({ where: { workspace_id: wsId, user_id: userId } });
-      if (!employee) employee = await tx.employees.create({ data: { workspace_id: wsId, user_id: userId, name: `Karyawan ${userId}` } });
+      if (!employee) {
+        const empUser = userId ? await tx.users.findUnique({ where: { id: userId }, select: { name: true } }) : null;
+        employee = await tx.employees.create({ data: { workspace_id: wsId, user_id: userId, name: empUser?.name?.slice(0, 150) || `Karyawan ${userId}` } });
+      }
       const vals = {
         workspace_id: wsId, rid, employee_id: employee.id, user_id: userId,
         type: str(data.type) || 'tahunan', start_date: str(data.startDate) || new Date().toISOString().slice(0, 10),

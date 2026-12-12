@@ -29,10 +29,6 @@ export const Pill: React.FC<{ bg: string; fg: string; children: React.ReactNode;
   </span>
 );
 
-export const LabelPill: React.FC<{ label: string }> = ({ label }) => {
-  const [bg, fg] = labelColors(label);
-  return <Pill bg={bg} fg={fg}>{label}</Pill>;
-};
 
 export const StatusPill: React.FC<{ status: TaskStatus }> = ({ status }) => {
   const s = STATUS[status];

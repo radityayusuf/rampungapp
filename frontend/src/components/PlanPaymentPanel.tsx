@@ -5,6 +5,7 @@ import type { PaymentInfo, PaymentStatus, PlanPayment } from '../lib/api';
 import { errMsg, fmtDateLong, rupiah } from '../lib/format';
 import { Pill } from './ui';
 
+import { confirmDialog } from './Confirm';
 const LABEL: Record<string, string> = { pro: 'Pro', bisnis: 'Bisnis' };
 export const STATUS_UI: Record<PaymentStatus, { text: string; bg: string; fg: string }> = {
   pending: { text: 'Menunggu pembayaran', bg: '#FDF3DC', fg: '#6B4A00' },
@@ -24,7 +25,7 @@ const CopyBtn: React.FC<{ value: string; label: string; dark?: boolean }> = ({ v
       aria-label={`Salin ${label}`}
       title={`Salin ${label}`}
       className={dark ? 'inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-white/10 text-white hover:bg-white/20' : 'btn-icon'}
-      onClick={() => {
+      onClick={async () => {
         navigator.clipboard?.writeText(value).then(() => { setDone(true); window.setTimeout(() => setDone(false), 1500); }).catch(() => undefined);
       }}
     >
@@ -73,7 +74,7 @@ export const PlanPaymentPanel: React.FC<{ pay: PlanPayment; info: PaymentInfo; c
   };
 
   const cancel = async () => {
-    if (!window.confirm('Batalkan tagihan ini? Anda bisa membuat tagihan baru kapan saja.')) return;
+    if (!(await confirmDialog('Batalkan tagihan ini? Anda bisa membuat tagihan baru kapan saja.'))) return;
     setBusy('cancel');
     try {
       await api.cancelPayment(pay.orderId);
@@ -185,8 +186,8 @@ export const PlanPaymentPanel: React.FC<{ pay: PlanPayment; info: PaymentInfo; c
                 <div className="flex flex-col gap-1 text-[12.5px] font-semibold">
                   <span>Dibayar lewat</span>
                   <div role="radiogroup" aria-label="Dibayar lewat" className="flex h-10 gap-1 rounded-lg border border-line-strong p-1">
-                    {info.qrisImage && <button type="button" role="radio" aria-checked={method === 'qris'} onClick={() => setMethod('qris')} className={`flex-1 cursor-pointer rounded-md border-0 text-[13px] font-semibold ${method === 'qris' ? 'bg-[#0E171C] text-white' : 'bg-transparent text-arang-body'}`}>QRIS</button>}
-                    {info.accounts.length > 0 && <button type="button" role="radio" aria-checked={method === 'bank'} onClick={() => setMethod('bank')} className={`flex-1 cursor-pointer rounded-md border-0 text-[13px] font-semibold ${method === 'bank' ? 'bg-[#0E171C] text-white' : 'bg-transparent text-arang-body'}`}>Rekening</button>}
+                    {info.qrisImage && <button type="button" role="radio" aria-checked={method === 'qris'} onClick={async () => setMethod('qris')} className={`flex-1 cursor-pointer rounded-md border-0 text-[13px] font-semibold ${method === 'qris' ? 'bg-[#0E171C] text-white' : 'bg-transparent text-arang-body'}`}>QRIS</button>}
+                    {info.accounts.length > 0 && <button type="button" role="radio" aria-checked={method === 'bank'} onClick={async () => setMethod('bank')} className={`flex-1 cursor-pointer rounded-md border-0 text-[13px] font-semibold ${method === 'bank' ? 'bg-[#0E171C] text-white' : 'bg-transparent text-arang-body'}`}>Rekening</button>}
                   </div>
                 </div>
               </div>

@@ -25,7 +25,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
           <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Muat ulang</button>
           <a className="btn btn-outline" href="#/beranda" onClick={() => this.setState({ error: null })}>Ke beranda</a>
         </div>
-        <details className="max-w-md text-xs text-arang-muted"><summary className="cursor-pointer">Detail teknis</summary><pre className="mt-2 whitespace-pre-wrap text-left">{this.state.error.message}</pre></details>
+
       </div>
     );
   }

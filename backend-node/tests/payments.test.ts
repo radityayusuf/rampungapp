@@ -13,7 +13,9 @@ const proofDir = path.resolve(__dirname, '../uploads/proofs');
 
 const ws = async (id: number) => {
   const row = (await prisma.workspaces.findUnique({ where: { id: BigInt(id) }, include: { plan: { select: { code: true } } } }))!;
-  return { ...row, plan: planCodeOf(row) };
+  const expired = row.plan_until && row.plan_until.getTime() <= Date.now();
+  const code = expired ? 'free' : row.plan.code;
+  return { ...row, plan: code === 'business' ? 'bisnis' : code === 'free' ? 'gratis' : code };
 };
 const billing = (t: string) => request(app).get('/api/billing').set(auth(t));
 const checkout = (t: string, body: object) => request(app).post('/api/billing/checkout').set(auth(t)).send(body);
