@@ -152,7 +152,7 @@ export const CommandPalette: React.FC = () => {
         title: 'Dashboard Analisis & Metrik',
         subtitle: 'Grafik burndown, beban kerja, dan ringkasan tim',
         icon: <BarChart3 size={16} className="text-slate-600" />,
-        onSelect: () => go(href.dashboard),
+        onSelect: () => go(href.dashboard()),
       },
       {
         id: 'act-inbox',
@@ -199,8 +199,7 @@ export const CommandPalette: React.FC = () => {
         return (
           t.title.toLowerCase().includes(query) ||
           key.toLowerCase().includes(query) ||
-          (t.description && t.description.toLowerCase().includes(query)) ||
-          t.label.toLowerCase().includes(query)
+          (t.description && t.description.toLowerCase().includes(query))
         );
       })
       .slice(0, query ? 8 : 4)
@@ -211,7 +210,7 @@ export const CommandPalette: React.FC = () => {
           id: `task-${t.id}`,
           category: 'TIKET & TUGAS (JIRA)' as const,
           title: t.title,
-          subtitle: `${p?.shortName || 'Proyek'} · ${t.label}`,
+          subtitle: p?.shortName || 'Proyek',
           badge: key,
           badgeColor: { bg: '#EFF6FF', text: '#1D4ED8' },
           icon: <CheckSquare size={16} className="text-blue-500" />,
@@ -239,7 +238,7 @@ export const CommandPalette: React.FC = () => {
           badge: `${count} tugas`,
           badgeColor: { bg: '#F1F5F9', text: '#475569' },
           icon: <Folder size={16} className="text-amber-500" />,
-          onSelect: () => go(href.proyek(p.id)),
+          onSelect: () => go(href.dashboard(p.id)),
         };
       });
 

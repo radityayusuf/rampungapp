@@ -122,6 +122,16 @@ export interface Change { c: string; id: string; data: unknown | null }
 export interface PullResult { empty: boolean; rev: number; role?: Role; collections: Record<string, unknown[]> }
 export interface ApiMember { id: number; name: string; email: string; role: Role }
 export interface ApiInvite { id: number; email: string; role: Role; token: string; created_at: string }
+export interface ApiEmployee { id: string; userId: string | null; name: string; position: string; department: string; joinDate: string; status: 'active' | 'inactive'; createdAt: string }
+export interface ApiBudget { id: string; projectId: string | null; amount: number; periodStart: string; periodEnd: string; createdAt: string | null }
+export interface ApiTemplateTask { title: string; label: string; priority: string; startDay: number; endDay: number; subtasks: string[]; milestone: boolean }
+export interface ApiProjectTemplate { id: string; name: string; tasks: ApiTemplateTask[]; createdAt: string | null; updatedAt: string | null }
+export interface ApiWebhook { id: string; url: string; secret: string; isActive: boolean; createdAt: string | null }
+export interface ApiWebhookDelivery { id: string; responseStatus: number | null; sentAt: string; payload: unknown }
+export interface ApiIntegrationLog { id: string; provider: string; status: string; message: string; createdAt: string | null }
+export interface ApiInvoiceReminder { id: string; sentAt: string; channel: string }
+export interface ApiPlanHistoryEntry { id: string; planCode: string; planName: string; changedBy: string | null; oldValue: unknown; newValue: unknown; createdAt: string | null }
+export interface ApiProjectView { id: string; type: string; config: Record<string, unknown> | null; position: number; updatedAt: string | null }
 export interface ApiToken { id: number; name: string; created_at: string; last_used_at: string | null }
 export interface PortalData {
   workspace: string; client: string | null;
@@ -280,6 +290,41 @@ export const api = {
   revokeInvite: (id: number) => call<{ ok: boolean }>(`/invites/${id}`, { method: 'DELETE' }),
   inviteInfo: (token: string) => call<{ email: string; role: Role; workspace_name: string; has_account: boolean }>(`/invites/${encodeURIComponent(token)}`, { auth: false }),
   acceptInvite: (token: string) => call<{ workspace_id: number; user: ApiUser }>('/invites/accept', { method: 'POST', body: { token } }),
+
+  employees: () => call<{ employees: ApiEmployee[] }>('/employees'),
+  createEmployee: (body: { name: string; userId?: string | null; position?: string; department?: string; joinDate?: string; status?: 'active' | 'inactive' }) => call<{ employee: ApiEmployee }>('/employees', { method: 'POST', body }),
+  updateEmployee: (id: string, body: { name?: string; userId?: string | null; position?: string; department?: string; joinDate?: string; status?: 'active' | 'inactive' }) => call<{ employee: ApiEmployee }>(`/employees/${id}`, { method: 'PATCH', body }),
+  deleteEmployee: (id: string) => call<{ ok: boolean }>(`/employees/${id}`, { method: 'DELETE' }),
+  importEmployees: () => call<{ imported: number; employees: ApiEmployee[] }>('/employees/import', { method: 'POST' }),
+
+
+  budgets: () => call<{ budgets: ApiBudget[] }>('/budgets'),
+  createBudget: (body: { projectId?: string | null; amount: number; periodStart: string; periodEnd: string }) => call<{ budget: ApiBudget }>('/budgets', { method: 'POST', body }),
+  updateBudget: (id: string, body: { projectId?: string | null; amount?: number; periodStart?: string; periodEnd?: string }) => call<{ budget: ApiBudget }>(`/budgets/${id}`, { method: 'PATCH', body }),
+  deleteBudget: (id: string) => call<{ ok: boolean }>(`/budgets/${id}`, { method: 'DELETE' }),
+
+  projectTemplates: () => call<{ templates: ApiProjectTemplate[] }>('/project-templates'),
+  createProjectTemplate: (body: { name: string; tasks: ApiTemplateTask[] }) => call<{ template: ApiProjectTemplate }>('/project-templates', { method: 'POST', body }),
+  updateProjectTemplate: (id: string, body: { name?: string; tasks?: ApiTemplateTask[] }) => call<{ template: ApiProjectTemplate }>(`/project-templates/${id}`, { method: 'PATCH', body }),
+  deleteProjectTemplate: (id: string) => call<{ ok: boolean }>(`/project-templates/${id}`, { method: 'DELETE' }),
+
+  webhooks: () => call<{ endpoints: ApiWebhook[] }>('/webhooks'),
+  createWebhook: (body: { url: string; secret?: string }) => call<{ endpoint: ApiWebhook }>('/webhooks', { method: 'POST', body }),
+  updateWebhook: (id: string, body: { url?: string; secret?: string; isActive?: boolean }) => call<{ endpoint: ApiWebhook }>(`/webhooks/${id}`, { method: 'PATCH', body }),
+  deleteWebhook: (id: string) => call<{ ok: boolean }>(`/webhooks/${id}`, { method: 'DELETE' }),
+  testWebhookEndpoint: (id: string) => call<{ status: string; responseStatus: number | null }>(`/webhooks/${id}/test`, { method: 'POST' }),
+  webhookDeliveries: (id: string) => call<{ deliveries: ApiWebhookDelivery[] }>(`/webhooks/${id}/deliveries`),
+
+  integrationLogs: (limit = 25) => call<{ logs: ApiIntegrationLog[] }>(`/integration-logs?limit=${limit}`),
+
+  invoiceReminders: (id: string) => call<{ reminders: ApiInvoiceReminder[] }>(`/invoices/${id}/reminders`),
+  sendInvoiceReminder: (id: string) => call<{ reminder: ApiInvoiceReminder; to: string; message: string }>(`/invoices/${id}/reminders`, { method: 'POST' }),
+
+  adminPlanHistory: () => call<{ history: ApiPlanHistoryEntry[] }>('/system/plans/history'),
+
+  projectViews: (projectId: string) => call<{ views: ApiProjectView[] }>(`/projects/${encodeURIComponent(projectId)}/views`),
+  rememberProjectView: (projectId: string, type: string, config?: Record<string, unknown>) => call<{ view: ApiProjectView }>(`/projects/${encodeURIComponent(projectId)}/views`, { method: 'POST', body: { type, config } }),
+  deleteProjectView: (projectId: string, viewId: string) => call<{ ok: boolean }>(`/projects/${encodeURIComponent(projectId)}/views/${viewId}`, { method: 'DELETE' }),
 
   tokens: () => call<{ tokens: ApiToken[] }>('/tokens'),
   createToken: (name: string) => call<{ token: string }>('/tokens', { method: 'POST', body: { name } }),

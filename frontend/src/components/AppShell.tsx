@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  BarChart3, Bell, CalendarDays, CheckSquare, ChevronDown, Clock, Columns3, FileText, Home, Inbox, LayoutGrid, List, LogOut, Menu, Plus, Search,
-  Settings, Shield, Sparkles, Store, Table2, UserCheck, Users, Wallet, X, Zap, ChartNoAxesGantt,
+  BarChart3, Bell, CalendarDays, CheckSquare, ChevronDown, Clock, Columns3, FileText, Home, Inbox, LayoutTemplate, List, Lock, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search,
+  Settings, Shield, Sparkles, Store, Table2, Tag, UserCheck, Users, Wallet, X, Zap, ChartNoAxesGantt,
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { go, href } from '../store/router';
@@ -11,7 +11,7 @@ import { NotificationPanel } from './NotificationPanel';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { fmtClock, projectKey } from '../lib/format';
 
-/** Tampilan proyek di sidebar (sama dengan rute #/proyek/:id/:tampilan). */
+/** Tampilan proyek di sidebar (ditampilkan di dalam dashboard saat proyek dipilih). */
 export const PROJECT_VIEWS: { key: ProjectView; label: string; icon: React.ReactNode }[] = [
   { key: 'kanban', label: 'Papan', icon: <Columns3 size={16} /> },
   { key: 'list', label: 'Daftar', icon: <List size={16} /> },
@@ -46,13 +46,27 @@ const SyncBadge: React.FC = () => {
   return <span className="px-3 pt-1 text-xs font-medium" style={{ color }} role="status">● {text}</span>;
 };
 
-const ProjectHeader: React.FC<{ name: string; ticketKey: string; clientName?: string }> = ({ name, ticketKey, clientName }) => (
-  <div className="flex items-center gap-3 px-3 pb-3 pt-1">
-    <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-sm font-extrabold text-white shadow-sm" style={{ background: 'linear-gradient(135deg,#0F9D8A,#0B5F54)' }}>{name.trim().charAt(0).toUpperCase()}</span>
-    <div className="min-w-0 leading-tight">
-      <div className="truncate text-sm font-bold text-arang">{name}</div>
-      <div className="truncate text-xs text-arang-muted">{clientName ?? 'Proyek internal'} · {ticketKey}</div>
-    </div>
+/** Baca/tulis preferensi tampilan sidebar di localStorage (aman bila penyimpanan diblokir). */
+const readStoredFlag = (key: string, fallback: boolean) => {
+  try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; }
+};
+const storeFlag = (key: string, value: boolean) => {
+  try { localStorage.setItem(key, value ? '1' : '0'); } catch { /* penyimpanan dinonaktifkan */ }
+};
+
+/** Grup menu sidebar yang bisa dibuka/tutup. */
+const SideGroup: React.FC<{ label: string; open: boolean; onToggle: () => void; children: React.ReactNode }> = ({ label, open, onToggle, children }) => (
+  <div className="flex flex-col gap-0.5">
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={open}
+      className="section-label flex w-full cursor-pointer items-center justify-between border-0 bg-transparent text-left hover:text-arang"
+    >
+      <span>{label}</span>
+      <ChevronDown size={13} className={`shrink-0 transition-transform ${open ? '' : '-rotate-90'}`} />
+    </button>
+    {open && children}
   </div>
 );
 
@@ -60,78 +74,83 @@ const Sidebar: React.FC<{ route: Route; close: () => void }> = ({ route, close }
   const { workspace, spaces, projects, tasks, clients, notifications, me, canUseModule, setModal, canManage } = useApp();
   const unread = notifications.filter((n) => n.userId === me.id && !n.read).length;
   const m = workspace.enabledModules;
-  const projectId = route.page === 'proyek' ? route.projectId : route.page === 'tugas' ? tasks.find((t) => t.id === route.taskId)?.projectId : undefined;
+  const projectId = route.page === 'dashboard' ? route.projectId : route.page === 'tugas' ? tasks.find((t) => t.id === route.taskId)?.projectId : undefined;
   const project = projects.find((p) => p.id === projectId);
-  const view: ProjectView | undefined = route.page === 'proyek' ? route.view : undefined;
+  const view: ProjectView | undefined = route.page === 'dashboard' ? route.view : undefined;
+  const planLabel = workspace.plan.charAt(0).toUpperCase() + workspace.plan.slice(1);
+
+  // Status buka/tutup tiap grup menu (disimpan agar tetap sama saat halaman dimuat ulang).
+  const [groups, setGroups] = useState<Record<string, boolean>>(() => ({
+    kerja: readStoredFlag('rampung_sidebar_group_kerja', true),
+    modul: readStoredFlag('rampung_sidebar_group_modul', true),
+    proyek: readStoredFlag('rampung_sidebar_group_proyek', true),
+  }));
+  const toggleGroup = (key: string) => setGroups((prev) => {
+    const next = { ...prev, [key]: !prev[key] };
+    storeFlag(`rampung_sidebar_group_${key}`, next[key]);
+    return next;
+  });
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-3">
-      <div className="flex items-center justify-between lg:hidden">
-        <a href={href.beranda} onClick={close}><Logo size={22} /></a>
-        <button type="button" aria-label="Tutup menu" onClick={close} className="btn-icon border-0"><X size={18} /></button>
+      <div className="flex items-center justify-between">
+        <a href={href.beranda} onClick={close}><Logo /></a>
+        <button type="button" aria-label="Tutup menu" onClick={close} className="btn-icon border-0 lg:hidden"><X size={18} /></button>
       </div>
 
-      {project ? (
-        <>
-          <div className="flex flex-col gap-1">
-            <a href={href.dashboard} onClick={close} className="px-3 pb-2 text-xs font-semibold text-arang-muted hover:text-brand">← Semua proyek</a>
-            <ProjectHeader name={project.name} ticketKey={projectKey(project)} clientName={clients.find((c) => c.id === project.clientId)?.company} />
-          </div>
-          <nav aria-label="Navigasi proyek" className="flex flex-col gap-0.5">
-            <span className="section-label">PERENCANAAN &amp; PELAKSANAAN</span>
-            {PROJECT_VIEWS.map((v) => (
-              <SideLink key={v.key} to={href.proyek(project.id, v.key)} active={view === v.key} icon={v.icon} onNavigate={close}>{v.label}</SideLink>
-            ))}
-          </nav>
-          <div className="flex flex-col gap-0.5">
-            <span className="section-label">PINTASAN</span>
-            <SideLink to={href.tugasSaya} icon={<CheckSquare size={16} />} onNavigate={close}>Pekerjaan saya</SideLink>
-            <SideLink to={href.inbox} icon={<Inbox size={16} />} onNavigate={close} badge={unread > 0 ? <span className="rounded-full bg-kunyit px-1.5 text-[11px] font-bold text-kunyit-ink">{unread}</span> : null}>Kotak masuk</SideLink>
-          </div>
-        </>
-      ) : (
-        <>
-          <nav aria-label="Menu utama" className="flex flex-col gap-0.5">
-            <span className="section-label">RUANG KERJA</span>
-            <SideLink to={href.beranda} active={route.page === 'beranda'} icon={<Home size={16} />} onNavigate={close}>Beranda</SideLink>
-            <SideLink to={href.tugasSaya} active={route.page === 'tugas-saya'} icon={<CheckSquare size={16} />} onNavigate={close}>Tugas Saya</SideLink>
-            <SideLink to={href.inbox} active={route.page === 'inbox'} icon={<Inbox size={16} />} onNavigate={close}
-              badge={unread > 0 ? <span className="rounded-full bg-kunyit px-1.5 text-[11px] font-bold text-kunyit-ink">{unread}</span> : null}>Inbox</SideLink>
-            <SideLink to={href.dashboard} active={route.page === 'dashboard'} icon={<BarChart3 size={16} />} onNavigate={close}>Dashboard</SideLink>
-          </nav>
+      <SideGroup label="RUANG KERJA" open={groups.kerja} onToggle={() => toggleGroup('kerja')}>
+        <nav aria-label="Menu utama" className="flex flex-col gap-0.5">
+          <SideLink to={href.beranda} active={route.page === 'beranda'} icon={<Home size={16} />} onNavigate={close}>Beranda</SideLink>
+          <SideLink to={href.tugasSaya} active={route.page === 'tugas-saya'} icon={<CheckSquare size={16} />} onNavigate={close}>Tugas Saya</SideLink>
+          <SideLink to={href.inbox} active={route.page === 'inbox'} icon={<Inbox size={16} />} onNavigate={close}
+            badge={unread > 0 ? <span className="rounded-full bg-kunyit px-1.5 text-[11px] font-bold text-kunyit-ink">{unread}</span> : null}>Inbox</SideLink>
+          <SideLink to={href.dashboard()} active={route.page === 'dashboard'} icon={<BarChart3 size={16} />} onNavigate={close}>Dashboard</SideLink>
+          {canManage && <SideLink to={href.anggota} active={route.page === 'anggota'} icon={<Users size={16} />} onNavigate={close}>Anggota</SideLink>}
+          {canManage && <SideLink to={href.otomasi} active={route.page === 'otomasi'} icon={<Zap size={16} />} onNavigate={close}>Otomasi</SideLink>}
+          {canManage && <SideLink to={href.template} active={route.page === 'template'} icon={<LayoutTemplate size={16} />} onNavigate={close}>Template</SideLink>}
+        </nav>
+      </SideGroup>
 
-          <div className="flex flex-col gap-0.5">
-            <span className="section-label">MODUL BISNIS</span>
-            {m.crm && <SideLink to={href.crm()} active={route.page === 'crm'} icon={<Users size={16} />} onNavigate={close}>CRM Klien</SideLink>}
-            {m.finance && canManage && <SideLink to={href.keuangan} active={route.page === 'keuangan'} icon={<Wallet size={16} />} onNavigate={close}>Keuangan</SideLink>}
-            {m.timeTracking && <SideLink to={href.time} active={route.page === 'time'} icon={<Clock size={16} />} onNavigate={close}>Time Tracking</SideLink>}
-            {m.sdm && <SideLink to={href.sdm} active={route.page === 'sdm'} icon={<UserCheck size={16} />} onNavigate={close}>SDM</SideLink>}
-            {m.integrations && <SideLink to={href.integrasi} active={route.page === 'integrasi'} icon={<Zap size={16} />} onNavigate={close}>Integrasi</SideLink>}
-            {!m.timeTracking && !m.crm && !m.finance && !m.sdm && !m.integrations && <span className="px-3 text-[13px] text-arang-muted">Belum ada modul aktif.</span>}
-            <button type="button" onClick={() => { setModal('modules'); close(); }} className="mt-0.5 flex min-h-[36px] cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-3 text-left text-[13.5px] font-semibold text-brand hover:bg-line-soft"><Store size={16} />Toko modul {!canUseModule('crm') && <span className="text-[11px] font-bold text-arang-muted">PRO</span>}</button>
-          </div>
+      <SideGroup label="MODUL BISNIS" open={groups.modul} onToggle={() => toggleGroup('modul')}>
+        {[
+          { key: 'crm' as const, show: true, to: href.crm(), label: 'CRM Klien', icon: <Users size={16} />, active: route.page === 'crm' },
+          { key: 'finance' as const, show: canManage, to: href.keuangan, label: 'Keuangan', icon: <Wallet size={16} />, active: route.page === 'keuangan' },
+          { key: 'timeTracking' as const, show: true, to: href.time, label: 'Time Tracking', icon: <Clock size={16} />, active: route.page === 'time' },
+          { key: 'sdm' as const, show: true, to: href.sdm, label: 'SDM', icon: <UserCheck size={16} />, active: route.page === 'sdm' },
+          { key: 'integrations' as const, show: true, to: href.integrasi, label: 'Integrasi', icon: <Zap size={16} />, active: route.page === 'integrasi' },
+        ].filter((x) => x.show).map((x) => {
+          const locked = !m[x.key];
+          return locked ? (
+            <button key={x.key} type="button" onClick={() => { setModal('pricing'); close(); }} className="flex min-h-[38px] w-full cursor-pointer items-center justify-between rounded-lg border-0 bg-transparent px-3 text-left text-[13.5px] font-medium text-arang-muted hover:bg-line-soft">
+              <span className="flex min-w-0 items-center gap-2.5"><span className="text-arang-muted/70">{x.icon}</span><span className="truncate">{x.label}</span></span>
+              <Lock size={14} className="shrink-0 text-arang-muted/70" />
+            </button>
+          ) : (
+            <SideLink key={x.key} to={x.to} active={x.active} icon={x.icon} onNavigate={close}>{x.label}</SideLink>
+          );
+        })}
+      </SideGroup>
 
-          <div className="flex flex-col gap-0.5">
-            <span className="section-label">PROYEK</span>
-            {[...spaces, { id: '__lain', name: 'Lainnya' }].map((s) => {
-              const list = projects.filter((p) => p.status !== 'completed' && (s.id === '__lain' ? !spaces.some((x) => x.id === p.spaceId) : p.spaceId === s.id));
-              if (!list.length) return null;
-              return (
-                <div key={s.id} className="flex flex-col gap-0.5">
-                  <span className="px-3 pt-1 text-[11px] font-semibold uppercase tracking-wide text-arang-muted">{s.name}</span>
-                  {list.map((p) => (
-                    <SideLink key={p.id} to={href.proyek(p.id)} onNavigate={close} icon={<span aria-hidden="true" className="flex h-4 w-4 items-center justify-center rounded text-[9px] font-extrabold text-white" style={{ background: '#0F9D8A' }}>{p.name.trim().charAt(0).toUpperCase()}</span>}>{p.shortName}</SideLink>
-                  ))}
-                </div>
-              );
-            })}
-            <button type="button" onClick={() => { setModal('project'); close(); }} className="mt-0.5 flex min-h-[36px] cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-3 text-left text-[13.5px] text-arang-muted hover:bg-line-soft"><Plus size={15} />Proyek baru</button>
-          </div>
-        </>
-      )}
+      <SideGroup label="PROYEK" open={groups.proyek} onToggle={() => toggleGroup('proyek')}>
+        {projects.filter((p) => p.status !== 'completed').map((p) => {
+          const activeProject = projectId === p.id;
+          return (
+            <div key={p.id} className="flex flex-col gap-0.5">
+              <span className="px-3 pt-1 text-[11px] font-semibold uppercase tracking-wide text-arang-muted" title={p.name}>{p.shortName}</span>
+              <SideLink to={href.dashboard(p.id, 'list')} active={activeProject && view === 'list'} icon={<List size={16} />} onNavigate={close}>Daftar Pekerjaan</SideLink>
+              {PROJECT_VIEWS.filter((v) => !['kanban', 'list'].includes(v.key)).map((v) => (
+                <SideLink key={v.key} to={href.dashboard(p.id, v.key)} active={activeProject && view === v.key} icon={v.icon} onNavigate={close}>{v.label}</SideLink>
+              ))}
+            </div>
+          );
+        })}
+      </SideGroup>
 
       <div className="mt-auto flex flex-col gap-2 border-t border-line-soft pt-3">
-        <WorkspaceSwitcher onDone={close} />
+        <button type="button" onClick={() => { setModal('pricing'); close(); }} className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-line bg-white px-3 py-2 text-left shadow-[0_1px_2px_rgba(16,24,40,.04)] hover:border-line-strong">
+          <span className="min-w-0 text-[13px] font-semibold text-arang-muted">Paket {planLabel}{workspace.planUntil ? ` · s.d. ${fmtDate(workspace.planUntil.slice(0, 10))}` : ''}</span>
+          <ChevronDown size={15} className="text-arang-muted" />
+        </button>
         <SyncBadge />
       </div>
     </div>
@@ -189,13 +208,14 @@ const TopLink: React.FC<{ to: string; active: boolean; children: React.ReactNode
   <a href={to} aria-current={active ? 'page' : undefined} className={`flex h-9 items-center rounded-lg px-3 text-[13.5px] font-semibold hover:bg-line-soft ${active ? 'bg-brand-soft' : ''}`} style={{ color: active ? '#0B5F54' : '#3D4750' }}>{children}</a>
 );
 
-const TopBar: React.FC<{ route: Route; openMenu: () => void }> = ({ route, openMenu }) => {
-  const { workspace, projects, notifications, me, account, setModal, openCreateTask, logout, canManage } = useApp();
+const TopBar: React.FC<{ route: Route; openMenu: () => void; sidebarOpen: boolean; toggleSidebar: () => void }> = ({ route, openMenu, sidebarOpen, toggleSidebar }) => {
+  const { workspace, projects, tasks, notifications, me, account, setModal, logout, canManage, deleteProject, notify } = useApp();
   const unread = notifications.filter((n) => n.userId === me.id && !n.read).length;
+  const activeProjectId = route.page === 'dashboard' ? route.projectId : route.page === 'tugas' ? tasks.find((t) => t.id === route.taskId)?.projectId : undefined;
+  const activeProject = projects.find((p) => p.id === activeProjectId) ?? projects.find((p) => p.status === 'active') ?? projects[0];
   const m = workspace.enabledModules;
   const isSuperAdmin = account?.is_superadmin === true || me.role === 'superadmin'; // ditentukan server, bukan daftar email di klien
   const planLabel = workspace.plan.charAt(0).toUpperCase() + workspace.plan.slice(1);
-  const projectPage = route.page === 'proyek' || route.page === 'tugas';
   const [notifOpen, setNotifOpen] = useState(false);
   const closeNotif = useCallback(() => setNotifOpen(false), []);
   const moduleItems = [
@@ -209,31 +229,38 @@ const TopBar: React.FC<{ route: Route; openMenu: () => void }> = ({ route, openM
   return (
     <header className="sticky top-0 z-40 flex h-14 items-center gap-1.5 border-b border-line bg-white/95 px-3 backdrop-blur sm:px-4">
       <button type="button" aria-label="Buka menu" onClick={openMenu} className="btn-icon border-0 lg:hidden"><Menu size={18} /></button>
-      <a href={href.beranda} aria-label="Rampung — beranda" className="mr-1 flex items-center rounded-lg px-1 py-1 hover:bg-line-soft"><span className="sm:hidden"><Logo size={24} onlyMark /></span><span className="hidden sm:inline"><Logo size={22} /></span></a>
+      <button
+        type="button"
+        id="btn-sidebar-toggle"
+        aria-label={sidebarOpen ? 'Tutup sidebar' : 'Buka sidebar'}
+        aria-expanded={sidebarOpen}
+        aria-controls="sidebar-desktop"
+        title={sidebarOpen ? 'Tutup sidebar' : 'Buka sidebar'}
+        onClick={toggleSidebar}
+        className="btn-icon hidden border-0 bg-transparent lg:inline-flex"
+      >
+        {sidebarOpen ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}
+      </button>
 
       <nav aria-label="Navigasi utama" className="hidden items-center gap-0.5 lg:flex">
-        <TopLink to={href.tugasSaya} active={route.page === 'tugas-saya'}>Pekerjaan Saya</TopLink>
-        <Dropdown label="Proyek" ariaLabel="Menu proyek" active={projectPage}>
+        <Dropdown label="Proyek" ariaLabel="Menu proyek" active={route.page === 'dashboard' && !!route.projectId}>
           {(close) => (
             <>
-              <span className="section-label px-2.5 pt-1">PROYEK TERBARU</span>
-              {[...projects].reverse().filter((p) => p.status !== 'completed').slice(0, 6).map((p) => <MenuItem key={p.id} to={href.proyek(p.id)} onClick={close} icon={<span aria-hidden="true" className="flex h-5 w-5 items-center justify-center rounded text-[10px] font-extrabold text-white" style={{ background: '#0F9D8A' }}>{p.name.trim().charAt(0).toUpperCase()}</span>}>{p.name}</MenuItem>)}
-              {!projects.length && <span className="block px-2.5 py-2 text-[13px] text-arang-muted">Belum ada proyek.</span>}
-              <div className="my-1 border-t border-line-soft" />
-              <MenuItem to={href.dashboard} onClick={close} icon={<LayoutGrid size={15} />}>Lihat semua proyek</MenuItem>
-              <MenuItem onClick={() => { close(); setModal('project'); }} icon={<Plus size={15} />}>Buat proyek</MenuItem>
+              {activeProject && (
+                <>
+                  <div className="px-2.5 py-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-arang-muted">Proyek sekarang</div>
+                    <div className="mt-1 truncate text-[13.5px] font-semibold text-arang">{activeProject.name}</div>
+                  </div>
+                  <div className="my-1 border-t border-line-soft" />
+                </>
+              )}
+              <MenuItem onClick={() => { close(); setModal('project'); }} icon={<Plus size={15} />}>Tambah proyek baru</MenuItem>
             </>
           )}
         </Dropdown>
-        <TopLink to={href.dashboard} active={route.page === 'dashboard'}>Dasbor</TopLink>
-        {moduleItems.length > 0 && (
-          <Dropdown label="Modul" ariaLabel="Menu modul" active={['crm', 'keuangan', 'time', 'sdm', 'integrasi'].includes(route.page)}>
-            {(close) => moduleItems.map((i) => <MenuItem key={i.to} to={i.to} onClick={close} icon={i.icon}>{i.label}</MenuItem>)}
-          </Dropdown>
-        )}
       </nav>
 
-      <button type="button" className="btn btn-primary btn-sm ml-1.5" onClick={() => openCreateTask()}><Plus size={15} />Buat</button>
 
       <div className="flex-1" />
 
@@ -262,6 +289,7 @@ const TopBar: React.FC<{ route: Route; openMenu: () => void }> = ({ route, openM
             </div>
             <div className="mx-1 mb-1 rounded-lg bg-canvas px-2.5 py-2 text-xs"><span className="text-arang-muted">Workspace</span><div className="truncate text-[13px] font-semibold">{workspace.name} · Paket {planLabel}</div></div>
             {isSuperAdmin && <MenuItem to={href.admin()} onClick={close} icon={<Shield size={15} />}>Panel Superadmin</MenuItem>}
+            {canManage && <MenuItem to={href.anggota} onClick={close} icon={<Users size={15} />}>Anggota tim</MenuItem>}
             <MenuItem onClick={() => { close(); setModal('pricing'); }} icon={<Store size={15} />}>Kelola paket</MenuItem>
             <MenuItem to={href.pengaturan} onClick={close} icon={<Settings size={15} />}>Pengaturan</MenuItem>
             <div className="my-1 border-t border-line-soft" />
@@ -278,7 +306,7 @@ const TopBar: React.FC<{ route: Route; openMenu: () => void }> = ({ route, openM
 const BottomNav: React.FC<{ route: Route }> = ({ route }) => {
   const { projects, tasks, openCreateTask, notifications, me } = useApp();
   const unread = notifications.filter((n) => n.userId === me.id && !n.read).length;
-  const currentProject = route.page === 'proyek' ? route.projectId : route.page === 'tugas' ? tasks.find((t) => t.id === route.taskId)?.projectId : undefined;
+  const currentProject = route.page === 'dashboard' ? route.projectId : route.page === 'tugas' ? tasks.find((t) => t.id === route.taskId)?.projectId : undefined;
   const target = currentProject ?? projects.find((p) => p.status === 'active')?.id ?? projects[0]?.id;
   const item = (to: string, label: string, active: boolean, icon: React.ReactNode, badge?: number) => (
     <a href={to} aria-current={active ? 'page' : undefined} className="relative flex w-[60px] flex-col items-center gap-1 text-[11px] font-semibold" style={{ color: active ? '#0B7A6B' : '#5B6670' }}>
@@ -292,7 +320,7 @@ const BottomNav: React.FC<{ route: Route }> = ({ route }) => {
       {item(href.tugasSaya, 'Tugas', route.page === 'tugas-saya', <CheckSquare size={22} />)}
       <button type="button" aria-label="Tambah tugas" onClick={() => openCreateTask({ projectId: target })} className="flex h-[52px] w-[52px] cursor-pointer items-center justify-center rounded-2xl border-0 bg-brand text-white shadow-md"><Plus size={26} /></button>
       {item(href.inbox, 'Inbox', route.page === 'inbox', <Bell size={22} />, unread)}
-      {target ? item(href.proyek(target), 'Proyek', route.page === 'proyek' || route.page === 'tugas', <Columns3 size={22} />) : null}
+      {target ? item(href.dashboard(target), 'Proyek', (route.page === 'dashboard' && !!route.projectId) || route.page === 'tugas', <Columns3 size={22} />) : null}
     </nav>
   );
 };
@@ -302,6 +330,8 @@ const BottomNav: React.FC<{ route: Route }> = ({ route }) => {
 export const AppShell: React.FC<{ route: Route; children: React.ReactNode }> = ({ route, children }) => {
   const { timer, tasks, timerSeconds, stopTimer, setModal } = useApp();
   const [open, setOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() => readStoredFlag('rampung_sidebar_open', true));
+  const toggleSidebar = () => setSidebarOpen((v) => { storeFlag('rampung_sidebar_open', !v); return !v; });
   const running = timer ? tasks.find((t) => t.id === timer.taskId) : null;
 
   useEffect(() => {
@@ -316,9 +346,8 @@ export const AppShell: React.FC<{ route: Route; children: React.ReactNode }> = (
   }, [setModal]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-canvas">
+    <div className="flex min-h-screen bg-canvas">
       <button type="button" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:shadow-lg" onClick={() => document.getElementById('konten')?.focus()}>Lewati ke konten</button>
-      <TopBar route={route} openMenu={() => setOpen(true)} />
 
       {open && (
         <div className="fixed inset-0 z-50 lg:hidden">
@@ -327,18 +356,26 @@ export const AppShell: React.FC<{ route: Route; children: React.ReactNode }> = (
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1">
-        <aside aria-label="Sidebar" className="sticky top-14 hidden h-[calc(100vh-56px)] w-[248px] shrink-0 border-r border-line bg-[#FAFBF9] lg:block"><Sidebar route={route} close={() => undefined} /></aside>
-
-        <div className="flex min-w-0 flex-1 flex-col">
-          {running && (
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-arang px-4 py-2 text-white sm:px-8" style={{ color: '#fff' }}>
-              <span className="flex min-w-0 items-center gap-2.5 text-sm"><Zap size={15} color="#F2B33D" /><span className="truncate">Timer berjalan: <a href={href.tugas(running.id)} style={{ color: '#fff', fontWeight: 700 }}>{running.title}</a></span></span>
-              <span className="flex items-center gap-3"><span className="tabular text-lg font-extrabold">{fmtClock(timerSeconds)}</span><button type="button" onClick={stopTimer} className="btn btn-kunyit btn-sm">Hentikan</button></span>
-            </div>
-          )}
-          <main id="konten" tabIndex={-1} className="min-w-0 flex-1 pb-24 outline-none md:pb-0">{children}</main>
+      <aside
+        id="sidebar-desktop"
+        aria-label="Sidebar"
+        aria-hidden={!sidebarOpen}
+        className={`sticky top-0 z-30 hidden h-screen shrink-0 overflow-hidden border-r bg-[#FAFBF9] transition-[width,border-color] duration-300 ease-out motion-reduce:transition-none lg:block ${sidebarOpen ? 'w-[248px] border-line' : 'pointer-events-none w-0 border-transparent'}`}
+      >
+        <div className={`h-full w-[248px] transition-opacity duration-200 motion-reduce:transition-none ${sidebarOpen ? 'opacity-100' : 'opacity-0'}`}>
+          <Sidebar route={route} close={() => undefined} />
         </div>
+      </aside>
+
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
+        <TopBar route={route} openMenu={() => setOpen(true)} sidebarOpen={sidebarOpen} toggleSidebar={toggleSidebar} />
+        {running && (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-arang px-4 py-2 text-white sm:px-8" style={{ color: '#fff' }}>
+            <span className="flex min-w-0 items-center gap-2.5 text-sm"><Zap size={15} color="#F2B33D" /><span className="truncate">Timer berjalan: <a href={href.tugas(running.id)} style={{ color: '#fff', fontWeight: 700 }}>{running.title}</a></span></span>
+            <span className="flex items-center gap-3"><span className="tabular text-lg font-extrabold">{fmtClock(timerSeconds)}</span><button type="button" onClick={stopTimer} className="btn btn-kunyit btn-sm">Hentikan</button></span>
+          </div>
+        )}
+        <main id="konten" tabIndex={-1} className="min-w-0 flex-1 pb-24 outline-none md:pb-0">{children}</main>
       </div>
       <BottomNav route={route} />
     </div>

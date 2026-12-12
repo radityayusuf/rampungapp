@@ -958,7 +958,7 @@ model payments {
 
   workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
   plan plans @relation(fields: [plan_id], references: [id], onDelete: Restrict)
-  proof payment_proofs[]
+  proof payment_proofs?
   @@index([workspace_id, status], map: "billing_orders_workspace_id_status_index")
   @@index([status, created_at], map: "billing_orders_status_created_at_index")
   @@index([expires_at], map: "billing_orders_expires_at_index")

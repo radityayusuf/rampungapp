@@ -8,6 +8,7 @@ import { getPaymentSettings, isPaymentConfigured } from '../services/paymentSett
 import { requirePlan } from '../services/workspacePlan';
 import { WhatsAppError, getAccountInfo, isWhatsAppConfigured, normalizePhone, sendText } from '../services/whatsapp';
 import { validateWebhook } from '../services/webhookGuard';
+import { logIntegration } from '../services/integrationLog';
 
 const isAdmin = (u: AuthRequest['user']) => !!u && (u.role === 'owner' || u.role === 'admin' || u.role === 'superadmin');
 const denyAdmin = (res: Response) => res.status(403).json({ message: 'Hanya pemilik atau admin yang boleh melakukan ini.' });
@@ -65,6 +66,7 @@ export async function sendWhatsApp(req: AuthRequest, res: Response): Promise<voi
   try {
     const { messageId } = await sendText(to, message.trim());
     // "accepted": diterima Meta untuk dikirim. Status baca/terkirim ke penerima tidak diklaim di sini.
+    void logIntegration(req.user!.workspace_id!, 'whatsapp', 'accepted', `Pesan ke +${to} diterima WhatsApp.`);
     res.json({ status: 'accepted', messageId, to: `+${to}`, sentAt: new Date().toISOString(), message: 'Pesan diterima WhatsApp untuk dikirim.' });
   } catch (e) {
     if (e instanceof WhatsAppError) return void res.status(e.status).json({ message: e.message });
@@ -209,8 +211,10 @@ export async function sendWebhook(req: AuthRequest, res: Response): Promise<void
     return;
   }
   if (status < 200 || status >= 300) {
+    void logIntegration(req.user!.workspace_id!, check.service, 'error', `${check.service} menolak pesan (HTTP ${status}).`);
     res.status(502).json({ message: `${check.service === 'slack' ? 'Slack' : 'Discord'} menolak pesan (HTTP ${status}). Periksa URL webhook.` });
     return;
   }
+  void logIntegration(req.user!.workspace_id!, check.service, 'ok', 'Pesan uji webhook terkirim.');
   res.json({ status: 'sent', service: check.service, sentAt: new Date().toISOString(), message: 'Pesan terkirim.' });
 }

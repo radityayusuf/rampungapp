@@ -3,6 +3,8 @@ import { AppShell } from './components/AppShell';
 import { GlobalModals } from './components/Modals';
 import { Toasts } from './components/ui';
 import { LogoMark, LogoWordmark } from './components/Logo';
+import { Toaster } from 'react-hot-toast';
+import { ConfirmHost } from './components/Confirm';
 // Komponen halaman punya props berbeda-beda, jadi tipe props di sini sengaja longgar.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const lazyPage = <K extends string>(load: () => Promise<Record<K, React.ComponentType<any>>>, key: K) =>
@@ -15,13 +17,16 @@ const DashboardPage = lazyPage(() => import('./pages/CorePages'), 'DashboardPage
 const HomePage = lazyPage(() => import('./pages/CorePages'), 'HomePage');
 const InboxPage = lazyPage(() => import('./pages/CorePages'), 'InboxPage');
 const MyTasksPage = lazyPage(() => import('./pages/CorePages'), 'MyTasksPage');
-const ProjectPage = lazyPage(() => import('./pages/ProjectPage'), 'ProjectPage');
 const TaskPage = lazyPage(() => import('./pages/TaskPage'), 'TaskPage');
 const CrmPage = lazyPage(() => import('./pages/ModulePages'), 'CrmPage');
 const FinancePage = lazyPage(() => import('./pages/FinancePage'), 'FinancePage');
 const SdmPage = lazyPage(() => import('./pages/ModulePages'), 'SdmPage');
 const TimePage = lazyPage(() => import('./pages/ModulePages'), 'TimePage');
 const SettingsPage = lazyPage(() => import('./pages/SettingsPage'), 'SettingsPage');
+const MembersPage = lazyPage(() => import('./pages/MembersPage'), 'MembersPage');
+const AutomationPage = lazyPage(() => import('./pages/AutomationPage'), 'AutomationPage');
+const SpacesPage = lazyPage(() => import('./pages/SpacesPage'), 'SpacesPage');
+const TemplatesPage = lazyPage(() => import('./pages/TemplatesPage'), 'TemplatesPage');
 const IntegrationsPage = lazyPage(() => import('./pages/IntegrationsPage'), 'IntegrationsPage');
 const PortalPage = lazyPage(() => import('./pages/PortalPage'), 'PortalPage');
 const ForgotPage = lazyPage(() => import('./pages/PasswordPages'), 'ForgotPage');
@@ -30,8 +35,8 @@ const AdminConsole = lazyPage(() => import('./pages/AdminConsole'), 'AdminConsol
 
 const TITLES: Record<string, string> = {
   landing: 'Dari Ide Sampai Rampung', login: 'Masuk', gabung: 'Gabung ke tim', lupa: 'Lupa kata sandi', reset: 'Kata sandi baru', portal: 'Portal klien',
-  beranda: 'Beranda', 'tugas-saya': 'Tugas Saya', inbox: 'Inbox', dashboard: 'Dashboard', proyek: 'Proyek', tugas: 'Tugas', time: 'Time Tracking',
-  crm: 'CRM Klien', keuangan: 'Keuangan', sdm: 'SDM', pengaturan: 'Pengaturan', integrasi: 'Integrasi', admin: 'Panel Superadmin', notfound: 'Halaman tidak ditemukan',
+  beranda: 'Beranda', 'tugas-saya': 'Tugas Saya', inbox: 'Inbox', dashboard: 'Dashboard', tugas: 'Tugas', time: 'Time Tracking',
+  crm: 'CRM Klien', keuangan: 'Keuangan', sdm: 'SDM', pengaturan: 'Pengaturan', anggota: 'Anggota', otomasi: 'Otomasi', space: 'Space', template: 'Template proyek', integrasi: 'Integrasi', admin: 'Panel Superadmin', notfound: 'Halaman tidak ditemukan',
 };
 
 const Loading: React.FC = () => <div className="flex min-h-[40vh] items-center justify-center text-sm text-arang-muted" role="status">Memuat...</div>;
@@ -47,6 +52,21 @@ const NotFound: React.FC = () => (
 
 import { useApp } from './store/AppContext';
 import { go, href, useRoute } from './store/router';
+
+/** Satu konfigurasi toast untuk seluruh aplikasi; toast selalu hilang otomatis. */
+const AppToaster: React.FC = () => (
+  <Toaster
+    position="top-right"
+    toastOptions={{
+      duration: 3000,
+      removeDelay: 0,
+      style: { borderRadius: '12px', background: '#1F2933', color: '#fff', fontSize: '13px', fontWeight: 500 },
+      success: { iconTheme: { primary: '#0F9D8A', secondary: '#fff' }, style: { borderRadius: '12px', background: '#0F9D8A', color: '#fff', fontWeight: 600 } },
+      error: { iconTheme: { primary: '#fff', secondary: '#DC2626' }, style: { borderRadius: '12px', background: '#DC2626', color: '#fff', fontWeight: 600 } },
+    }}
+  />
+);
+
 
 export const App: React.FC = () => {
   const route = useRoute();
@@ -76,26 +96,29 @@ export const App: React.FC = () => {
   let body: React.ReactNode;
   switch (route.page) {
     case 'notfound': return <NotFound />;
-    case 'landing': return <Suspense fallback={<Loading />}><Landing /><Toasts /></Suspense>;
-    case 'login': return <Suspense fallback={<Loading />}><Login mode={route.mode} /><Toasts /></Suspense>;
-    case 'gabung': return <Suspense fallback={<Loading />}>{loggedIn ? <JoinPage token={route.token} /> : <Login mode="daftar" invite={route.token} />}<Toasts /></Suspense>;
+    case 'landing': return <Suspense fallback={<Loading />}><Landing /><AppToaster /></Suspense>;
+    case 'login': return <Suspense fallback={<Loading />}><Login mode={route.mode} /><AppToaster /></Suspense>;
+    case 'gabung': return <Suspense fallback={<Loading />}><Login mode="daftar" invite={route.token} /><AppToaster /></Suspense>;
     case 'portal': return <Suspense fallback={<Loading />}><PortalPage token={route.token} /></Suspense>;
     case 'lupa': return <Suspense fallback={<Loading />}><ForgotPage /></Suspense>;
-    case 'reset': return <Suspense fallback={<Loading />}><ResetPage token={route.token} email={route.email} /><Toasts /></Suspense>;
+    case 'reset': return <Suspense fallback={<Loading />}><ResetPage token={route.token} email={route.email} /><AppToaster /></Suspense>;
     case 'admin':
       // Panel Superadmin berdiri sendiri: tidak memakai kerangka workspace.
-      return loggedIn ? <Suspense fallback={<Loading />}><AdminConsole section={route.section} /><Toasts /></Suspense> : null;
+      return loggedIn ? <Suspense fallback={<Loading />}><AdminConsole section={route.section} /><AppToaster /></Suspense> : null;
     case 'beranda': body = <HomePage />; break;
     case 'tugas-saya': body = <MyTasksPage />; break;
     case 'inbox': body = <InboxPage />; break;
-    case 'dashboard': body = <DashboardPage />; break;
-    case 'proyek': body = <ProjectPage projectId={route.projectId} view={route.view} />; break;
+    case 'dashboard': body = <DashboardPage projectId={route.projectId} view={route.view} />; break;
     case 'tugas': body = <TaskPage taskId={route.taskId} />; break;
     case 'time': body = <TimePage />; break;
     case 'crm': body = <CrmPage tab={route.tab} />; break;
     case 'keuangan': body = <FinancePage />; break;
     case 'sdm': body = <SdmPage />; break;
     case 'pengaturan': body = <SettingsPage />; break;
+    case 'anggota': body = <MembersPage />; break;
+    case 'otomasi': body = <AutomationPage />; break;
+    case 'space': body = <SpacesPage />; break;
+    case 'template': body = <TemplatesPage />; break;
     case 'integrasi': body = <IntegrationsPage />; break;
   }
   if (!loggedIn) return null;
@@ -104,7 +127,8 @@ export const App: React.FC = () => {
     <>
       <AppShell route={route}><Suspense fallback={<Loading />}>{body}</Suspense></AppShell>
       <GlobalModals />
-      <Toasts />
+      <ConfirmHost />
+      <AppToaster />
     </>
   );
 };
