@@ -3,7 +3,7 @@ import { Camera, Copy, MessageCircle, Trash2 } from 'lucide-react';
 
 import { useApp } from '../store/AppContext';
 import { href } from '../store/router';
-import { Field, PageHeader, Progress } from '../components/ui';
+import { Avatar, Field, PageHeader, Progress } from '../components/ui';
 import { gbText, planOf, usePlanCatalog } from '../lib/plans';
 
 const ROLE_LABEL: Record<string, string> = { owner: 'Pemilik', admin: 'Admin', member: 'Anggota', client: 'Klien', superadmin: 'Superadmin' };
@@ -11,7 +11,7 @@ const ROLE_LABEL: Record<string, string> = { owner: 'Pemilik', admin: 'Admin', m
 const fmtBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1).replace('.', ',')} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1).replace('.', ',')} MB` : `${(n / 1024 ** 3).toFixed(2).replace('.', ',')} GB`);
 
 export const SettingsPage: React.FC = () => {
-  const { workspace, users, me, mode, account, setModal, projects, updateWorkspace, renameMe, updateMyPhone, notify, integrations, refreshIntegrations } = useApp();
+  const { workspace, users, me, mode, account, setModal, projects, updateWorkspace, renameMe, updateMyPhone, setMyAvatar, removeMyAvatar, notify, integrations, refreshIntegrations } = useApp();
   const plan = workspace.plan.charAt(0).toUpperCase() + workspace.plan.slice(1);
   const isAdmin = me.role === 'owner' || me.role === 'admin' || me.role === 'superadmin';
   const catalog = usePlanCatalog();

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar as CalendarIcon, CheckSquare, ChevronLeft, ChevronRight, Download, MessageSquare, Paperclip, Plus, Search, Sparkles, Trash2, X, Zap } from 'lucide-react';
+import { Calendar as CalendarIcon, CheckSquare, ChevronLeft, ChevronRight, Download, MessageSquare, Paperclip, Pencil, Plus, Search, Sparkles, Trash2, X, Zap } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { useIsMobile } from '../lib/useMedia';
 import { go, href } from '../store/router';
@@ -10,6 +10,7 @@ import { PRIORITY, STATUS, STATUS_ORDER } from '../lib/meta';
 import { BULAN_PANJANG, HARI, addDays, diffDays, exportCsv, fmtDue, fmtDate, isOverdue, parseISODate, pct, todayISO, toISODate, errMsg } from '../lib/format';
 import { api, AiSummarizeResult } from '../lib/api';
 import { Select } from '../components/Select';
+import { ProjectSettingsDialog } from '../components/ProjectSettingsDialog';
 
 
 const subDone = (t: Task) => t.subtasks.filter((s) => s.completed).length;

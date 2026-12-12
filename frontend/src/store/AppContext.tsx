@@ -9,8 +9,9 @@ import { addDays, buildTaskKeys, fmtClock, fmtDate, nextTaskNum, relDay, todayIS
 import { TEMPLATES } from '../lib/templates';
 import type { TemplateTask } from '../lib/templates';
 import { PLAN_RANK, STATUS } from '../lib/meta';
-import { ApiError, api, clearToken, getToken, setToken } from '../lib/api';
-import type { ApiUser, Change, IntegrationStatus, PullResult } from '../lib/api';
+import { ApiError, api, clearToken, getToken, setToken, setActiveWorkspace, storedWorkspace } from '../lib/api';
+import type { ApiUser, ApiWorkspace, Change, IntegrationStatus, PullResult } from '../lib/api';
+import { prepareAvatar } from '../lib/image';
 import toast from 'react-hot-toast';
 
 /** Kunci penyimpanan mode lokal lama; dibersihkan saat aplikasi dimuat. */

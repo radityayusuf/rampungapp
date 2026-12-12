@@ -9,7 +9,7 @@ import type { ProjectView, Route } from '../types';
 import { Avatar, Logo } from './ui';
 import { NotificationPanel } from './NotificationPanel';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
-import { fmtClock, projectKey } from '../lib/format';
+import { fmtClock, fmtDate, projectKey } from '../lib/format';
 
 /** Tampilan proyek di sidebar (ditampilkan di dalam dashboard saat proyek dipilih). */
 export const PROJECT_VIEWS: { key: ProjectView; label: string; icon: React.ReactNode }[] = [
