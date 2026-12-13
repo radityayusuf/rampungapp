@@ -424,6 +424,7 @@ export async function loadCollections(wsId: bigint): Promise<{ collections: Reco
     status: p.status,
     docsContent: p.docs_content ?? '',
     memberIds: membersByProject.get(String(p.id)) ?? [],
+    ...(p.owner_id ? { ownerId: `u${p.owner_id}` } : {}),
     clientPortalEnabled: !!p.client_portal_enabled,
     ...(p.portal_token ? { portalToken: p.portal_token } : {}),
   }));
@@ -593,11 +594,12 @@ async function resolveRid(tx: Tx, model: 'project' | 'task' | 'client' | 'space'
   return row?.id ?? null;
 }
 
-async function syncProjectMembers(tx: Tx, projectId: bigint, memberIds: unknown) {
+async function syncProjectMembers(tx: Tx, projectId: bigint, memberIds: unknown, wsId: bigint) {
+  const wanted = [...new Set(arr(memberIds).map((m) => numericId(m)).filter((x): x is bigint => !!x))];
+  const inWs = new Set((await tx.workspace_members.findMany({ where: { workspace_id: wsId, user_id: { in: wanted } }, select: { user_id: true } })).map((m) => m.user_id));
   await tx.project_members.deleteMany({ where: { project_id: projectId } });
-  for (const mid of arr(memberIds)) {
-    const uid = numericId(mid);
-    if (uid) await tx.project_members.create({ data: { project_id: projectId, user_id: uid } }).catch(() => undefined);
+  for (const uid of wanted) {
+    if (inWs.has(uid)) await tx.project_members.create({ data: { project_id: projectId, user_id: uid } }).catch(() => undefined);
   }
 }
 
@@ -741,8 +743,8 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
         portal_token: data.portalToken !== undefined ? str(data.portalToken) : found?.portal_token ?? null,
         client_portal_enabled: data.clientPortalEnabled !== undefined ? bool(data.clientPortalEnabled) : found?.client_portal_enabled ?? false,
       };
-      const row = found ? await tx.projects.update({ where: { id: found.id }, data: vals }) : await tx.projects.create({ data: vals });
-      if (data.memberIds !== undefined) await syncProjectMembers(tx, row.id, data.memberIds);
+      const row = found ? await tx.projects.update({ where: { id: found.id }, data: vals }) : await tx.projects.create({ data: { ...vals, owner_id: uid } });
+      if (data.memberIds !== undefined) await syncProjectMembers(tx, row.id, data.memberIds, wsId);
       return;
     }
     case 'tasks': {

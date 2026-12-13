@@ -6,6 +6,7 @@ import { avatarPattern } from './avatar';
 import { LIMITS, PLAN_LABEL } from '../services/plans';
 import { activeProjectCount, isActiveProject, planOf, stampWorkspaceRecord } from '../services/workspacePlan';
 import { applyChange, domainCount, loadCollections, readRecord } from '../store/translate';
+import { allowedProjects, canOpenProject, filterCollections, projectOfTask } from '../services/projectAccess';
 
 export const COLLECTIONS = [
   'workspace', 'members', 'spaces', 'projects', 'tasks', 'comments', 'activities', 'notifications',
@@ -66,6 +67,16 @@ async function denied(user: any, changes: any[]): Promise<string | null> {
 
   const wsId = BigInt(user.workspace_id);
   const me = `u${user.id}`;
+  // Proyek yang boleh dibuka; proyek baru yang dibuat dalam kiriman yang sama ikut dihitung.
+  const allowed = (await allowedProjects(user, wsId))!;
+  const noAccess = 'Anda bukan anggota proyek ini. Minta pemilik, admin, atau pembuat proyek menambahkan Anda.';
+  for (const ch of changes) {
+    if (ch.c === 'projects' && ch.data && !(await existingRecord(wsId, 'projects', ch.id))) allowed.add(String(ch.id).trim().toLowerCase());
+  }
+  const openTask = async (taskRid: unknown) => {
+    const inPush = changes.find((x) => x.c === 'tasks' && x.id === taskRid && x.data);
+    return canOpenProject(allowed, inPush ? inPush.data.projectId : await projectOfTask(wsId, taskRid));
+  };
 
   for (const ch of changes) {
     const c = ch.c;
@@ -93,9 +104,14 @@ async function denied(user: any, changes: any[]): Promise<string | null> {
       if (data === null) return `Hanya pemilik atau admin yang boleh menghapus ${rule.label}.`;
       if (!filled(data[rule.required])) return `Data ${rule.label} tidak lengkap.`;
     }
+    if (c === 'projects' && old && !canOpenProject(allowed, old.rid)) return noAccess;
     if (c === 'projects' && old && data.status !== old.data.status) {
       return 'Hanya pemilik atau admin yang boleh mengubah status proyek.';
     }
+    if (c === 'tasks' && ((old && !canOpenProject(allowed, old.data.projectId)) || (data && !canOpenProject(allowed, data.projectId)))) return noAccess;
+    if (c === 'comments' && ((old?.data.taskId && !(await openTask(old.data.taskId))) || (data?.taskId && !(await openTask(data.taskId))))) return noAccess;
+    if ((c === 'timeEntries' || c === 'activities') && data && ((data.projectId && !canOpenProject(allowed, data.projectId)) || (data.taskId && !(await openTask(data.taskId))))) return noAccess;
+    if (c === 'notifications' && data?.taskId && !(await openTask(data.taskId))) return noAccess;
 
     if (c === 'tasks') {
       if (data === null) {
@@ -123,6 +139,16 @@ async function restoreProtected(user: any, changes: any[]): Promise<void> {
   for (const ch of changes) {
     if (!ch.data) continue;
     if (ch.c === 'members' && !manager) ch.data = { ...ch.data, role: user.role };
+    if (ch.c === 'projects') {
+      const me = `u${user.id}`;
+      const old = await existingRecord(wsId, 'projects', ch.id);
+      if (!old) {
+        const ids = Array.isArray(ch.data.memberIds) ? ch.data.memberIds : [];
+        if (!ids.includes(me)) ch.data = { ...ch.data, memberIds: [me, ...ids] };
+      } else if (!manager && old.data.ownerId !== me) {
+        ch.data = { ...ch.data, memberIds: old.data.memberIds ?? [] };
+      }
+    }
 
     const hidden = ch.c === 'projects' ? PROJECT_FINANCE : ch.c === 'leaves' ? LEAVE_PRIVATE : null;
     if (!hidden) continue;
@@ -163,6 +189,8 @@ export async function pull(req: AuthRequest, res: Response): Promise<void> {
     for (const c of FINANCE_ONLY) out[c] = [];
     out.projects = out.projects.map((d) => visible(req.user, 'projects', d));
     out.leaves = out.leaves.map((d) => visible(req.user, 'leaves', d)).filter(Boolean);
+    // Anggota biasa hanya menerima proyek yang diikutinya, beserta tugas, komentar, dan riwayatnya.
+    filterCollections(out, await allowedProjects(req.user!, BigInt(wsId)), `u${req.user!.id}`);
   }
 
   res.json({

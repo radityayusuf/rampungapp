@@ -39,7 +39,7 @@ describe('satu akun, banyak workspace', () => {
   it('data dan peran terpisah per workspace; dipilih lewat X-Workspace-Id', async () => {
     const { a, b, t } = await joined('member');
     await api('post', '/api/invites/accept', b.token).send({ token: t }).expect(200);
-    await push(a.token, [task('ta', 'Milik A')]).expect(200);
+    await push(a.token, [{ c: 'projects', id: 'p1', data: { id: 'p1', name: 'Proyek A', status: 'active', memberIds: [a.me, b.me] } }, task('ta', 'Milik A')]).expect(200);
     await api('post', '/api/sync', b.token, b.workspaceId).send({ changes: [{ c: 'tasks', id: 'tb', data: { id: 'tb', title: 'Milik B', projectId: 'p1', createdBy: `u${b.id}` } }] }).expect(200);
 
     const inA = (await api('get', '/api/sync', b.token, a.workspaceId).expect(200)).body;

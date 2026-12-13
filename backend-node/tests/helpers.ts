@@ -89,6 +89,9 @@ export async function team(memberRole: 'member' | 'admin' = 'member') {
   const inv = await request(app).post('/api/invites').set(auth(owner.token)).send({ email, role: memberRole });
   if (inv.status !== 201) throw new Error(`undangan gagal: ${inv.status} ${JSON.stringify(inv.body)}`);
   const member = await signUp('Anggota', { email, invite: inv.body.token });
+  // Proyek tim bersama (p1): anggota hanya bisa membuka proyek yang mencantumkan dirinya.
+  const r = await push(owner.token, [{ c: 'projects', id: 'p1', data: { id: 'p1', name: 'Proyek Tim', status: 'active', memberIds: [owner.me, member.me] } }]);
+  if (r.status !== 200) throw new Error(`proyek tim gagal: ${r.status}`);
   return { owner, member };
 }
 

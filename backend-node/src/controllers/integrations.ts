@@ -8,6 +8,7 @@ import { getPaymentSettings, isPaymentConfigured } from '../services/paymentSett
 import { requirePlan } from '../services/workspacePlan';
 import { WhatsAppError, getAccountInfo, isWhatsAppConfigured, normalizePhone, sendText } from '../services/whatsapp';
 import { validateWebhook } from '../services/webhookGuard';
+import { allowedProjects, canOpenProject } from '../services/projectAccess';
 
 const isAdmin = (u: AuthRequest['user']) => !!u && (u.role === 'owner' || u.role === 'admin' || u.role === 'superadmin');
 const denyAdmin = (res: Response) => res.status(403).json({ message: 'Hanya pemilik atau admin yang boleh melakukan ini.' });
@@ -116,7 +117,7 @@ export async function aiSummarizeProject(req: AuthRequest, res: Response): Promi
     where: { workspace_id: BigInt(wsId), rid: projectId },
     select: { id: true, name: true, start_date: true, due_date: true },
   });
-  if (!projRec) {
+  if (!projRec || !canOpenProject(await allowedProjects(req.user!, BigInt(wsId)), projectId)) {
     res.status(404).json({ message: 'Proyek tidak ditemukan.' });
     return;
   }

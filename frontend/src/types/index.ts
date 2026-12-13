@@ -83,7 +83,10 @@ export interface Project {
   dueDate: string;
   status: 'active' | 'completed' | 'on_hold';
   docsContent: string;
+  /** Anggota yang boleh membuka proyek ini (pemilik/admin workspace selalu bisa). */
   memberIds: string[];
+  /** Pembuat proyek; boleh mengatur anggota proyek. Diisi server. */
+  ownerId?: string;
   clientPortalEnabled: boolean;
   portalToken?: string;
 }
