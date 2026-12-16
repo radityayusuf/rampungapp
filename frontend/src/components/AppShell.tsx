@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  BarChart3, Bell, CalendarDays, CheckSquare, ChevronDown, Clock, Columns3, FileText, Home, Inbox, LayoutTemplate, List, Lock, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search,
+  Bell, CalendarDays, CheckSquare, ChevronDown, Clock, Columns3, FileText, Home, Inbox, LayoutTemplate, List, Lock, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search,
   Settings, Shield, Sparkles, Store, Table2, Tag, UserCheck, Users, Wallet, X, Zap, ChartNoAxesGantt,
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
@@ -104,7 +104,6 @@ const Sidebar: React.FC<{ route: Route; close: () => void }> = ({ route, close }
           <SideLink to={href.tugasSaya} active={route.page === 'tugas-saya'} icon={<CheckSquare size={16} />} onNavigate={close}>Tugas Saya</SideLink>
           <SideLink to={href.inbox} active={route.page === 'inbox'} icon={<Inbox size={16} />} onNavigate={close}
             badge={unread > 0 ? <span className="rounded-full bg-kunyit px-1.5 text-[11px] font-bold text-kunyit-ink">{unread}</span> : null}>Inbox</SideLink>
-          <SideLink to={href.dashboard()} active={route.page === 'dashboard'} icon={<BarChart3 size={16} />} onNavigate={close}>Dashboard</SideLink>
           {canManage && <SideLink to={href.anggota} active={route.page === 'anggota'} icon={<Users size={16} />} onNavigate={close}>Anggota</SideLink>}
           {canManage && <SideLink to={href.otomasi} active={route.page === 'otomasi'} icon={<Zap size={16} />} onNavigate={close}>Otomasi</SideLink>}
           {canManage && <SideLink to={href.template} active={route.page === 'template'} icon={<LayoutTemplate size={16} />} onNavigate={close}>Template</SideLink>}
