@@ -234,11 +234,10 @@ const ReportMock: React.FC = () => (
   </div>
 );
 
-const SHOWCASE: { key: string; tab: string; icon: React.ReactNode; title: string; text: string; points: string[]; mock: React.ReactNode }[] = [
-  { key: 'papan', tab: 'Papan', icon: <Columns3 size={16} />, title: 'Papan Kanban yang terasa ringan', text: 'Seret kartu antar kolom, saring dengan satu klik pada avatar anggota, dan lihat prioritas, tenggat, serta progres subtask sekilas.', points: ['Kunci tiket berurutan per proyek, mis. WBL-12', 'Filter cepat: tugas saya, prioritas tinggi, tenggat dekat', 'Tetap nyaman dipakai dari ponsel'], mock: <AppMock /> },
-  { key: 'daftar', tab: 'Daftar', icon: <LayoutList size={16} />, title: 'Daftar yang bisa diurutkan dan diedit di tempat', text: 'Urutkan menurut kunci, status, prioritas, atau tenggat. Ubah status dan penanggung jawab langsung dari tabel tanpa membuka tiket.', points: ['Kelompokkan per status atau per orang', 'Buat tugas baru dari baris terakhir', 'Ekspor ke CSV untuk laporan'], mock: <ListMock /> },
-  { key: 'linimasa', tab: 'Linimasa', icon: <ChartNoAxesGantt size={16} />, title: 'Linimasa untuk melihat gambaran besar', text: 'Rencanakan urutan pekerjaan, tandai milestone, dan atur dependensi agar tidak ada yang menunggu tanpa kabar.', points: ['Dependensi antar tiket', 'Milestone dan tanggal mulai–tenggat', 'Kalender bulanan dari data yang sama'], mock: <TimelineMock /> },
-  { key: 'laporan', tab: 'Laporan', icon: <BarChart3 size={16} />, title: 'Laporan siap untuk rapat mingguan', text: 'Dasbor workspace, burndown per proyek, dan beban kerja tim dihitung langsung dari data — bukan diisi ulang di spreadsheet.', points: ['Burndown aktual vs ideal', 'Beban kerja per anggota', 'Ringkasan kesehatan proyek'], mock: <ReportMock /> },
+const SHOWCASE: { key: string; tab: string; icon: React.ReactNode; title: string; text: string; points: string[]; img: string; alt: string }[] = [
+  { key: 'papan', tab: 'Papan & Daftar', icon: <Columns3 size={16} />, title: 'Papan dan daftar dari data yang sama', text: 'Ganti tampilan kapan saja: mode Papan untuk melihat alur kerja antar kolom, mode Daftar untuk mengurutkan dan mengedit banyak tugas sekaligus — datanya tetap satu.', points: ['Satu klik untuk berganti Papan ↔ Daftar', 'Filter dan pencarian berlaku di kedua mode', 'Ubah status tanpa membuka tiket'], img: '/image/daftar-pekerjaan.png', alt: 'Papan dan daftar pekerjaan proyek di Rampung' },
+  { key: 'linimasa', tab: 'Linimasa', icon: <ChartNoAxesGantt size={16} />, title: 'Linimasa untuk melihat gambaran besar', text: 'Rencanakan urutan pekerjaan, tandai milestone, dan atur dependensi agar tidak ada yang menunggu tanpa kabar.', points: ['Dependensi antar tiket', 'Milestone dan tanggal mulai–tenggat', 'Kalender bulanan dari data yang sama'], img: '/image/linimasa.png', alt: 'Linimasa proyek di Rampung' },
+  { key: 'laporan', tab: 'Laporan', icon: <BarChart3 size={16} />, title: 'Laporan siap untuk rapat mingguan', text: 'Dasbor workspace, burndown per proyek, dan beban kerja tim dihitung langsung dari data — bukan diisi ulang di spreadsheet.', points: ['Burndown aktual vs ideal', 'Beban kerja per anggota', 'Ringkasan kesehatan proyek'], img: '/image/laporan.png', alt: 'Dashboard dan burndown workspace di Rampung' },
 ];
 
 /* ───────────────── Halaman ───────────────── */
@@ -337,16 +336,16 @@ meningkatkan produktivitas tim.
       </section>
 
       {/* ── Showcase bertab ala Jira ── */}
-      <section id="fitur" className="scroll-mt-20 flex min-h-[100svh] flex-col justify-center border-y border-line bg-[#F7F8F6] py-24">
+      <section id="fitur" className="scroll-mt-20 flex min-h-[100svh] flex-col justify-center bg-brand py-24 text-white">
         <div className={`${wrap} flex flex-col gap-12`}>
           <div className="mx-auto flex max-w-[720px] flex-col items-center gap-4 text-center" data-aos="fade-up">
-            <Eyebrow>Satu data, banyak tampilan</Eyebrow>
+            <Eyebrow dark>Satu data, banyak tampilan</Eyebrow>
             <h2 className="m-0 text-[34px] font-extrabold leading-tight tracking-[-0.03em] md:text-[44px]">Setiap orang melihat pekerjaan dengan cara yang paling jelas baginya.</h2>
           </div>
-          <div role="tablist" aria-label="Tampilan" data-aos="fade-up" data-aos-delay="100" className="mx-auto flex flex-wrap justify-center gap-1 rounded-2xl border border-line bg-white p-1.5 shadow-card">
+          <div role="tablist" aria-label="Tampilan" data-aos="fade-up" data-aos-delay="100" className="mx-auto flex flex-wrap justify-center gap-1 rounded-2xl bg-white p-1.5">
             {SHOWCASE.map((s) => (
               <button key={s.key} type="button" role="tab" aria-selected={tab === s.key} onClick={() => setTab(s.key)}
-                className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border-0 px-5 text-[14px] font-semibold transition-all ${tab === s.key ? 'bg-[#0E171C] text-white shadow-lift' : 'bg-transparent text-arang-body hover:bg-canvas'}`}>
+                className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border-0 px-5 text-[14px] font-semibold transition-all ${tab === s.key ? 'bg-[#F2B33D] text-[#0E171C] shadow-lift' : 'bg-transparent text-arang-body hover:bg-canvas'}`}>
                 {s.icon}{s.tab}
               </button>
             ))}
@@ -354,66 +353,39 @@ meningkatkan produktivitas tim.
           <div className="grid items-center gap-12 lg:grid-cols-[0.85fr_1.15fr]">
             <div className="flex flex-col gap-5" data-aos="fade-right">
               <h3 className="m-0 text-[28px] font-bold leading-tight tracking-[-0.02em]">{show.title}</h3>
-              <p className="m-0 text-[16px] leading-relaxed text-arang-body">{show.text}</p>
+              <p className="m-0 text-[16px] leading-relaxed text-white">{show.text}</p>
               <ul className="m-0 flex list-none flex-col gap-3 p-0">
                 {show.points.map((p) => <li key={p} className="flex items-start gap-3 text-[15px]"><span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand"><Check size={12} strokeWidth={3} /></span>{p}</li>)}
               </ul>
             </div>
-            <div data-aos="fade-left" data-aos-delay="100">{show.mock}</div>
-          </div>
-        </div>
-      </section>
-
-      {/* ── Detail tiket ── */}
-      <section className="flex min-h-[100svh] flex-col justify-center py-24">
-        <div className={`${wrap} grid items-center gap-14 lg:grid-cols-2`}>
-          <div aria-hidden="true" className="relative" data-aos="fade-right">
-            <div className="absolute -inset-6 rounded-[28px] bg-gradient-to-br from-[#E3F3F0] via-white to-[#FDF3DC]" />
-            <div className="relative flex flex-col gap-3 rounded-2xl border border-line bg-white p-5 shadow-pop">
-              <div className="flex items-center gap-2 text-[12px] text-arang-muted">Proyek / Rebranding Kopi Senja / <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-[3px] bg-brand-bright text-[8px] font-black text-white">✓</span><b className="text-arang">RKS-2</b><span className="ml-auto rounded-[4px] bg-[#E6EFFA] px-2 py-0.5 text-[11px] font-bold text-[#1D5FA8]">DIKERJAKAN ▾</span></div>
-              <div className="text-[20px] font-bold leading-snug">Desain logo utama dan variasi monokrom</div>
-              <div className="grid gap-4 sm:grid-cols-[1fr_200px]">
-                <div className="flex flex-col gap-2 text-[13px]">
-                  <span className="font-bold">Subtask</span>
-                  {[['Sketsa awal', true], ['Digitalisasi', false], ['Presentasi ke klien', false]].map(([n, d]) => <span key={n as string} className="flex items-center gap-2 rounded-md border border-line-soft px-2 py-1.5"><span className={`h-3.5 w-3.5 rounded border ${d ? 'border-brand-bright bg-brand-bright' : 'border-line-strong'}`} /><span style={d ? { textDecoration: 'line-through', color: '#8A949B' } : undefined}>{n as string}</span></span>)}
-                  <span className="mt-1 font-bold">Aktivitas</span>
-                  <span className="flex gap-2"><Av c="#B4530B" t="SN" /><span className="rounded-lg bg-canvas px-2.5 py-1.5 text-[12.5px]">Versi monokrom sudah diunggah, mohon dicek @Dimas.</span></span>
+            <div data-aos="fade-left" data-aos-delay="100">
+              <div aria-hidden="true" className="overflow-hidden rounded-2xl border border-white/10 bg-white shadow-[0_40px_120px_-30px_rgba(0,0,0,.35),0_20px_60px_-20px_rgba(0,0,0,.3)]">
+                <div className="flex items-center gap-1.5 border-b border-[#ECEEEA] bg-[#F7F8F6] px-3 py-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#F87171]" /><span className="h-2.5 w-2.5 rounded-full bg-[#FBBF24]" /><span className="h-2.5 w-2.5 rounded-full bg-[#34D399]" />
+                  <span className="mx-auto hidden rounded-md bg-white px-10 py-0.5 text-[9.5px] text-[#8A949B] sm:block">rampung.id</span>
                 </div>
-                <div className="flex flex-col gap-2 rounded-lg border border-line p-3 text-[12px]">
-                  <span className="font-bold">Detail</span>
-                  {[['Penanggung jawab', 'Dimas'], ['Prioritas', '↑ Tinggi'], ['Tenggat', '26 Nov'], ['Estimasi', '8 jam']].map(([k, v]) => <span key={k} className="flex justify-between gap-2"><span className="text-arang-muted">{k}</span><b>{v}</b></span>)}
-                  <span className="mt-1 h-1.5 rounded-full bg-line-soft"><span className="block h-1.5 w-2/5 rounded-full bg-brand-bright" /></span>
-                  <span className="text-arang-muted">3 j 20 m tercatat</span>
-                </div>
+                <img src={show.img} alt={show.alt} className="block h-auto w-full" />
               </div>
-            </div>
-          </div>
-          <div className="flex flex-col gap-5" data-aos="fade-left">
-            <Eyebrow>Tiket yang lengkap</Eyebrow>
-            <h2 className="m-0 text-[34px] font-extrabold leading-tight tracking-[-0.03em] md:text-[42px]">Semua konteks pekerjaan dalam satu halaman.</h2>
-            <p className="m-0 text-[16px] leading-relaxed text-arang-body">Deskripsi, subtask, lampiran, tiket terkait, komentar dengan @mention, riwayat perubahan, dan pencatatan waktu — tidak perlu lagi mencari di chat.</p>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {[[<FileText key="1" size={16} />, 'Lampiran & dokumen proyek'], [<GitBranch key="2" size={16} />, 'Dependensi antar tiket'], [<Bell key="3" size={16} />, 'Notifikasi & pengamat'], [<Clock key="4" size={16} />, 'Timer dan log kerja']].map(([i, t]) => <span key={t as string} className="flex items-center gap-2.5 rounded-xl border border-line px-3.5 py-3 text-[14px] font-medium"><span className="text-brand">{i}</span>{t}</span>)}
             </div>
           </div>
         </div>
       </section>
 
       {/* ── Modul bisnis ── */}
-      <section id="modul" className="scroll-mt-20 relative flex min-h-[100svh] flex-col justify-center overflow-hidden bg-[#0E171C] py-24 text-white" style={{ color: '#fff' }}>
-        <div aria-hidden="true" className="pointer-events-none absolute -right-40 top-0 h-[480px] w-[480px] rounded-full bg-[#0F9D8A] opacity-20 blur-[140px]" />
+      <section id="modul" className="scroll-mt-20 relative flex min-h-[100svh] flex-col justify-center overflow-hidden bg-white py-24">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-40 top-0 h-[480px] w-[480px] rounded-full bg-[#0F9D8A] opacity-[0.08] blur-[140px]" />
         <div className={`${wrap} relative flex flex-col gap-12`}>
           <div className="flex max-w-[680px] flex-col gap-4" data-aos="fade-up">
-            <Eyebrow dark>Modul bisnis</Eyebrow>
+            <Eyebrow>Modul bisnis</Eyebrow>
             <h2 className="m-0 text-[34px] font-extrabold leading-tight tracking-[-0.03em] md:text-[44px]">Lebih dari papan tugas sampai ke klien dan keuangan.</h2>
-            <p className="m-0 text-[16px] leading-relaxed" style={{ color: '#B9C4CA' }}>Aktifkan hanya modul yang dibutuhkan. Semuanya memakai data proyek yang sama.</p>
+            <p className="m-0 text-[16px] leading-relaxed text-arang-body">Aktifkan hanya modul yang dibutuhkan. Semuanya memakai data proyek yang sama.</p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {modules.map((m, i) => (
-              <div key={m.title} data-aos="fade-up" data-aos-delay={i * 60} className="group flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/[0.04] p-6 transition-colors hover:border-[#0F9D8A]/50 hover:bg-white/[0.07]">
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-soft text-brand">{m.icon}</span>
+              <div key={m.title} data-aos="fade-up" data-aos-delay={i * 60} className="group flex flex-col gap-3 rounded-2xl bg-brand p-6 text-white shadow-card transition hover:bg-brand-hover hover:shadow-lift">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-brand">{m.icon}</span>
                 <h3 className="m-0 text-[17px] font-bold">{m.title}</h3>
-                <p className="m-0 text-[14.5px] leading-relaxed" style={{ color: '#AEBAC1' }}>{m.text}</p>
+                <p className="m-0 text-[14.5px] leading-relaxed" style={{ color: '#D7F0EB' }}>{m.text}</p>
               </div>
             ))}
           </div>
@@ -421,19 +393,19 @@ meningkatkan produktivitas tim.
       </section>
 
       {/* ── Untuk siapa ── */}
-      <section className="flex min-h-[100svh] flex-col justify-center py-24">
+      <section className="flex min-h-[100svh] flex-col justify-center bg-[#0E171C] py-24 text-white" style={{ color: '#fff' }}>
         <div className={`${wrap} grid gap-12 lg:grid-cols-[0.8fr_1.2fr]`}>
           <div className="flex flex-col gap-4" data-aos="fade-right">
-            <Eyebrow>Untuk siapa</Eyebrow>
+            <Eyebrow dark>Untuk siapa</Eyebrow>
             <h2 className="m-0 text-[34px] font-extrabold leading-tight tracking-[-0.03em] md:text-[42px]">Dibuat untuk cara kerja tim Indonesia.</h2>
-            <p className="m-0 text-[16px] leading-relaxed text-arang-body">Bahasa Indonesia sepenuhnya, harga dalam rupiah, pembayaran QRIS atau transfer, dan WhatsApp sebagai jalur komunikasi utama.</p>
+            <p className="m-0 text-[16px] leading-relaxed" style={{ color: '#B9C4CA' }}>Bahasa Indonesia sepenuhnya, harga dalam rupiah, pembayaran QRIS atau transfer, dan WhatsApp sebagai jalur komunikasi utama.</p>
           </div>
-          <div className="grid gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-2">
+          <div className="grid gap-5 sm:grid-cols-2">
             {audiences.map(([t, d], i) => (
-              <div key={t} data-aos="fade-up" data-aos-delay={i * 80} className="flex flex-col gap-2 bg-white p-7">
-                <span className="text-[12px] font-bold text-brand">0{i + 1}</span>
+              <div key={t} data-aos="fade-up" data-aos-delay={i * 80} className="flex flex-col gap-2 rounded-2xl bg-[#F2B33D] p-7 text-[#0E171C] shadow-card">
+                <span className="text-[12px] font-bold text-[#6B4A00]">0{i + 1}</span>
                 <h3 className="m-0 text-[17px] font-bold">{t}</h3>
-                <p className="m-0 text-[14.5px] leading-relaxed text-arang-body">{d}</p>
+                <p className="m-0 text-[14.5px] leading-relaxed" style={{ color: '#3D2A00' }}>{d}</p>
               </div>
             ))}
           </div>
@@ -447,9 +419,9 @@ meningkatkan produktivitas tim.
             <Eyebrow>Harga</Eyebrow>
             <h2 className="m-0 text-[34px] font-extrabold leading-tight tracking-[-0.03em] md:text-[44px]">Berlangganan Terjangkau.</h2>
             <p className="m-0 text-[16px] text-arang-body">Harga tetap per tim, bukan per pengguna tambah anggota tanpa biaya tambahan sampai batas paket. Tidak diperpanjang otomatis.</p>
-            <div role="group" aria-label="Periode tagihan" className="mt-2 inline-flex gap-1 rounded-xl border border-line bg-white p-1 text-[14px] shadow-card">
-              <button type="button" aria-pressed={!yearly} onClick={() => setYearly(false)} className={`h-9 cursor-pointer rounded-lg border-0 px-4 font-semibold transition ${!yearly ? 'bg-[#0E171C] text-white' : 'bg-transparent text-arang-body'}`}>Bulanan</button>
-              <button type="button" aria-pressed={yearly} onClick={() => setYearly(true)} className={`h-9 cursor-pointer rounded-lg border-0 px-4 font-semibold transition ${yearly ? 'bg-[#0E171C] text-white' : 'bg-transparent text-arang-body'}`}>Tahunan {saving > 0 && <span className="ml-1 rounded-md bg-kunyit-soft px-1.5 text-[11px] font-bold" style={{ color: '#6B4A00' }}>hemat {saving} bulan</span>}</button>
+            <div role="group" aria-label="Periode tagihan" className="mt-2 inline-flex gap-1 rounded-xl border border-line bg-white p-1 text-[16px] shadow-card">
+              <button type="button" aria-pressed={!yearly} onClick={() => setYearly(false)} className={`h-11 cursor-pointer rounded-lg border-0 px-6 font-semibold transition ${!yearly ? 'bg-[#F2B33D] text-[#0E171C]' : 'bg-transparent text-arang-body'}`}>Bulanan</button>
+              <button type="button" aria-pressed={yearly} onClick={() => setYearly(true)} className={`inline-flex h-11 cursor-pointer items-center gap-2 rounded-lg border-0 px-6 font-semibold transition ${yearly ? 'bg-[#F2B33D] text-[#0E171C]' : 'bg-transparent text-arang-body'}`}>Tahunan {saving > 0 && <span className="rounded-full bg-brand px-2.5 py-0.5 text-[13px] font-bold text-white">gratis {saving} bulan</span>}</button>
             </div>
           </div>
           <div className="grid items-stretch gap-5 md:grid-cols-2 lg:grid-cols-4">
@@ -458,21 +430,21 @@ meningkatkan produktivitas tim.
               const unit = p.key === 'gratis' ? `sampai ${limitText(p.limits.members)} anggota` : p.monthly === null ? 'harga sesuai kebutuhan' : `per tim / bulan · sampai ${limitText(p.limits.members)} anggota`;
               const cta = p.key === 'gratis' ? 'Mulai gratis' : p.key === 'pro' ? (catalog.trialDays > 0 ? `Coba Pro ${catalog.trialDays} hari` : 'Pilih Pro') : p.key === 'bisnis' ? 'Pilih Bisnis' : 'Hubungi kami';
               return (
-                <div key={p.key} data-aos="fade-up" data-aos-delay={i * 80} className={`relative flex flex-col gap-5 rounded-2xl p-7 ${dark ? 'bg-[#0E171C] text-white shadow-[0_30px_80px_-30px_rgba(14,23,28,.7)] lg:-my-3' : 'border border-line bg-white shadow-card'}`} style={dark ? { color: '#fff' } : undefined}>
-                  {dark && <span className="absolute -top-3 left-7 rounded-full bg-[#F2B33D] px-3 py-1 text-[11.5px] font-bold" style={{ color: '#2A1D00' }}>Paling populer</span>}
+                <div key={p.key} data-aos="fade-up" data-aos-delay={i * 80} className={`relative flex flex-col gap-5 rounded-2xl p-7 ${dark ? 'bg-brand text-white shadow-[0_30px_80px_-30px_rgba(11,122,107,.6)] lg:-my-3' : 'border border-line bg-white shadow-card'}`} style={dark ? { color: '#fff' } : undefined}>
+                  {dark && <span className="absolute -top-3 left-7 rounded-full bg-white px-3 py-1 text-[11.5px] font-bold" style={{ color: '#0B7A6B' }}>Paling populer</span>}
                   <div className="flex flex-col gap-1">
                     <h3 className="m-0 text-[18px] font-bold">{p.name}</h3>
-                    <span className="text-[13.5px]" style={{ color: dark ? '#AEBAC1' : '#5B6670' }}>{p.desc}</span>
+                    <span className="text-[13.5px]" style={{ color: dark ? '#FFFFFF' : '#5B6670' }}>{p.desc}</span>
                   </div>
                   <div className="flex flex-col">
                     <span className={`font-extrabold tracking-[-0.02em] ${p.monthly === null ? "text-[26px] leading-[1.3]" : "text-[34px]"}`}>{price(p.monthly)}</span>
-                    <span className="text-[13px]" style={{ color: dark ? '#AEBAC1' : '#5B6670' }}>{p.monthly ? (yearly ? `per tim / tahun · sampai ${limitText(p.limits.members)} anggota` : unit) : unit}</span>
+                    <span className="text-[13px]" style={{ color: dark ? '#FFFFFF' : '#5B6670' }}>{p.monthly ? (yearly ? `per tim / tahun · sampai ${limitText(p.limits.members)} anggota` : unit) : unit}</span>
                   </div>
                   <a href={p.key === 'enterprise' ? '#faq' : href.daftar} onClick={p.key === 'enterprise' ? (e) => scrollTo(e, '#faq') : undefined}
-                    className={`inline-flex h-11 items-center justify-center rounded-xl text-[14.5px] font-bold transition ${dark ? 'bg-[#F2B33D] hover:brightness-105' : 'border border-line bg-white hover:border-line-strong hover:bg-canvas-subtle'}`}
-                    style={{ color: dark ? '#2A1D00' : '#1F2933' }}>{cta}</a>
-                  <ul className="m-0 flex list-none flex-col gap-2.5 border-t p-0 pt-5 text-[14px]" style={{ borderColor: dark ? 'rgba(255,255,255,.1)' : '#ECEEEA' }}>
-                    {p.items.map((i) => <li key={i} className="flex gap-2.5"><Check size={16} className="mt-0.5 shrink-0" color={dark ? '#5EE0C9' : '#0B7A6B'} />{i}</li>)}
+                    className={`inline-flex h-11 items-center justify-center rounded-xl text-[14.5px] font-bold transition ${dark ? 'bg-white hover:bg-white/90' : 'bg-brand text-white hover:bg-brand-hover'}`}
+                    style={dark ? { color: '#0B7A6B' } : undefined}>{cta}</a>
+                  <ul className="m-0 flex list-none flex-col gap-2.5 border-t p-0 pt-5 text-[14px]" style={{ borderColor: dark ? 'rgba(255,255,255,.2)' : '#ECEEEA' }}>
+                    {p.items.map((i) => <li key={i} className="flex gap-2.5"><Check size={16} className="mt-0.5 shrink-0" color={dark ? '#FFFFFF' : '#0B7A6B'} />{i}</li>)}
                   </ul>
                 </div>
               );
@@ -504,15 +476,15 @@ meningkatkan produktivitas tim.
       </section>
 
       {/* ── Ajakan akhir ── */}
-      <section className="flex min-h-[100svh] flex-col justify-center px-5 pb-24 sm:px-8">
-        <div data-aos="zoom-in" className="relative mx-auto max-w-[1200px] overflow-hidden rounded-[28px] bg-gradient-to-br from-[#0B5F54] via-[#0B7A6B] to-[#0E171C] px-8 py-16 text-center text-white md:py-20" style={{ color: '#fff' }}>
+      <section className="px-5 pb-24 pt-4 sm:px-8">
+        <div data-aos="zoom-in" className="relative mx-auto max-w-[1200px] overflow-hidden rounded-[28px] bg-brand px-8 py-16 text-center text-white md:py-20" style={{ color: '#fff' }}>
           <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-[360px] w-[360px] rounded-full bg-[#F2B33D] opacity-20 blur-[120px]" />
           <div className="relative mx-auto flex max-w-[640px] flex-col items-center gap-5">
             <h2 className="m-0 text-[34px] font-extrabold leading-tight tracking-[-0.03em] md:text-[46px]">Ide tim Anda, kita bikin rampung.</h2>
             <p className="m-0 text-[17px]" style={{ color: '#CDEDE7' }}>Buat workspace dalam satu menit, lalu undang tim lewat tautan.</p>
             <div className="flex flex-wrap justify-center gap-3">
               <a href={href.daftar} className="inline-flex h-12 items-center gap-2 rounded-xl bg-[#F2B33D] px-7 text-[15px] font-bold shadow-[0_14px_40px_-12px_rgba(242,179,61,.7)] transition hover:brightness-105" style={{ color: '#2A1D00' }}>Mulai gratis <ArrowRight size={17} /></a>
-              <a href={href.masuk} className="inline-flex h-12 items-center rounded-xl border border-white/25 px-7 text-[15px] font-semibold transition hover:bg-white/10" style={{ color: '#fff' }}>Masuk</a>
+              <a href={href.masuk} className="inline-flex h-12 items-center rounded-xl bg-white px-7 text-[15px] font-bold shadow-[0_14px_40px_-12px_rgba(0,0,0,.35)] transition hover:bg-white/90" style={{ color: '#0B7A6B' }}>Masuk</a>
             </div>
           </div>
         </div>

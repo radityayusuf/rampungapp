@@ -17,13 +17,13 @@ const fmtBytes = (n: number) => (n < 1024 ** 2 ? `${Math.round(n / 1024)} KB` : 
 const STEPS = ['Pilih paket', 'Bayar & unggah bukti', 'Verifikasi'];
 
 /** Bilah pemakaian kecil: "3 / 5" dengan progres; tanpa batas tampil penuh tipis. */
-const Meter: React.FC<{ label: string; used: number; max: number | null; fmt?: (n: number) => string }> = ({ label, used, max, fmt = String }) => {
+const Meter: React.FC<{ label: string; used: number; max: number | null; fmt?: (n: number) => string; dark?: boolean }> = ({ label, used, max, fmt = String, dark }) => {
   const pct = max === null ? 0 : Math.min(100, (used / Math.max(1, max)) * 100);
-  const tone = max !== null && pct >= 90 ? '#B42318' : max !== null && pct >= 70 ? '#D98A0B' : '#0F9D8A';
+  const tone = dark ? '#FFFFFF' : max !== null && pct >= 90 ? '#B42318' : max !== null && pct >= 70 ? '#D98A0B' : '#0F9D8A';
   return (
     <div className="flex min-w-[150px] flex-1 flex-col gap-1.5">
-      <div className="flex justify-between text-[12px]"><span className="text-arang-muted">{label}</span><span className="font-semibold">{fmt(used)} <span className="font-normal text-arang-muted">/ {max === null ? '∞' : fmt(max)}</span></span></div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-line-soft"><div className="h-full rounded-full transition-all" style={{ width: max === null ? '100%' : `${pct}%`, background: max === null ? '#CFEAE4' : tone }} /></div>
+      <div className="flex justify-between text-[12px]"><span className={dark ? 'text-white/75' : 'text-arang-muted'}>{label}</span><span className="font-semibold"><span className={dark ? 'text-white' : undefined}>{fmt(used)}</span> <span className={`font-normal ${dark ? 'text-white/70' : 'text-arang-muted'}`}>/ {max === null ? '∞' : fmt(max)}</span></span></div>
+      <div className={`h-1.5 overflow-hidden rounded-full ${dark ? 'bg-white/25' : 'bg-line-soft'}`}><div className="h-full rounded-full transition-all" style={{ width: max === null ? '100%' : `${pct}%`, background: max === null ? (dark ? 'rgba(255,255,255,.5)' : '#CFEAE4') : tone }} /></div>
     </div>
   );
 };
@@ -164,22 +164,22 @@ export const Pricing: React.FC = () => {
       ) : (
         <div className="flex flex-col gap-6">
           {/* ── Paket saat ini & pemakaian ── */}
-          <section aria-label="Paket saat ini" className="flex flex-wrap items-center gap-5 rounded-2xl border border-line bg-gradient-to-br from-white to-[#F3FAF8] p-5">
+          <section aria-label="Paket saat ini" className="flex flex-wrap items-center gap-5 rounded-2xl bg-brand p-5 text-white shadow-[0_18px_40px_-24px_rgba(11,122,107,.7)]" style={{ color: '#fff' }}>
             <div className="flex min-w-[220px] items-center gap-3">
-              <span className="flex h-11 w-11 items-center justify-center rounded-xl text-white shadow-sm" style={{ background: 'linear-gradient(135deg,#0F9D8A,#0B5F54)' }}><Crown size={20} /></span>
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-white text-brand shadow-sm"><Crown size={20} /></span>
               <div className="leading-tight">
-                <div className="text-xs font-semibold uppercase tracking-[0.08em] text-arang-muted">Paket saat ini</div>
-                <div className="text-[18px] font-extrabold">{LABEL[info.plan]}</div>
-                <div className="text-xs text-arang-muted">{info.planUntil ? `Berlaku s.d. ${fmtDateLong(info.planUntil.slice(0, 10))} · tidak diperpanjang otomatis` : info.plan === 'gratis' ? 'Paket bawaan tanpa batas waktu' : 'Tanpa batas waktu'}</div>
+                <div className="text-xs font-semibold uppercase tracking-[0.08em]" style={{ color: 'rgba(255,255,255,.75)' }}>Paket saat ini</div>
+                <div className="text-[18px] font-extrabold text-white">{LABEL[info.plan]}</div>
+                <div className="text-xs" style={{ color: 'rgba(255,255,255,.8)' }}>{info.planUntil ? `Berlaku s.d. ${fmtDateLong(info.planUntil.slice(0, 10))} · tidak diperpanjang otomatis` : info.plan === 'gratis' ? 'Paket bawaan tanpa batas waktu' : 'Tanpa batas waktu'}</div>
               </div>
             </div>
             <div className="flex min-w-[280px] flex-[2] flex-wrap gap-5">
-              <Meter label="Anggota" used={info.usage.members} max={info.limits.members} />
-              <Meter label="Proyek aktif" used={info.usage.activeProjects} max={info.limits.activeProjects} />
-              <Meter label="Penyimpanan" used={info.usage.storageBytes} max={info.limits.storageBytes} fmt={fmtBytes} />
+              <Meter dark label="Anggota" used={info.usage.members} max={info.limits.members} />
+              <Meter dark label="Proyek aktif" used={info.usage.activeProjects} max={info.limits.activeProjects} />
+              <Meter dark label="Penyimpanan" used={info.usage.storageBytes} max={info.limits.storageBytes} fmt={fmtBytes} />
             </div>
             {info.trialAvailable && canManage && (
-              <button type="button" className="btn btn-kunyit" disabled={!!busy} onClick={trial}><Sparkles size={15} />{busy === 'trial' ? 'Memproses…' : `Coba Pro ${info.trialDays} hari`}</button>
+              <button type="button" className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border-0 bg-white px-4 text-[13.5px] font-bold shadow-[0_12px_28px_-14px_rgba(0,0,0,.45)] transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60" style={{ color: '#0B7A6B' }} disabled={!!busy} onClick={trial}><Sparkles size={15} />{busy === 'trial' ? 'Memproses…' : `Coba Pro ${info.trialDays} hari`}</button>
             )}
           </section>
           {info.expired && <div role="note" className="rounded-xl bg-kunyit-soft px-4 py-3 text-sm" style={{ color: '#6B4A00' }}>Masa paket sebelumnya sudah habis; workspace kembali ke Gratis.</div>}
@@ -191,7 +191,7 @@ export const Pricing: React.FC = () => {
               const cur = i === stepIndex;
               return (
                 <li key={s} className="flex flex-1 items-center gap-2" aria-current={cur ? 'step' : undefined}>
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[12px] font-bold transition-colors" style={done ? { background: '#0F9D8A', color: '#fff' } : cur ? { background: '#0E171C', color: '#fff' } : { background: '#ECEEEA', color: '#8A949B' }}>{done ? <Check size={14} strokeWidth={3} /> : i + 1}</span>
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[12px] font-bold transition-colors" style={done ? { background: '#0F9D8A', color: '#fff' } : cur ? { background: '#F2B33D', color: '#0E171C' } : { background: '#ECEEEA', color: '#8A949B' }}>{done ? <Check size={14} strokeWidth={3} /> : i + 1}</span>
                   <span className={`hidden text-[13px] sm:inline ${cur ? 'font-bold text-arang' : done ? 'font-semibold text-brand' : 'text-arang-muted'}`}>{s}</span>
                   {i < STEPS.length - 1 && <span className="h-px flex-1" style={{ background: done ? '#0F9D8A' : '#E2E5E1' }} />}
                 </li>
@@ -237,23 +237,23 @@ export const Pricing: React.FC = () => {
                         aria-disabled={!buyable}
                         disabled={!buyable}
                         onClick={() => buyable && setSelected(p.key as Buyable)}
-                        className={`relative flex flex-col gap-3 rounded-2xl border bg-white p-5 text-left transition-all ${buyable ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-lift' : 'cursor-default opacity-80'}`}
-                        style={isSel ? { borderColor: '#0F9D8A', boxShadow: '0 0 0 3px rgba(15,157,138,.18), 0 12px 30px -12px rgba(11,95,84,.35)', background: 'linear-gradient(180deg,#F3FAF8,#fff 55%)' } : { borderColor: '#E2E5E1' }}
+                        className={`relative flex flex-col gap-3 rounded-2xl border p-5 text-left transition-all ${buyable ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-lift' : 'cursor-default opacity-80'} ${isSel ? 'border-transparent bg-brand shadow-[0_18px_40px_-16px_rgba(11,122,107,.55)]' : 'border-line bg-white'}`}
+                        style={isSel ? { color: '#fff' } : undefined}
                       >
                         <span className="flex items-center justify-between gap-2">
-                          <span className="flex items-center gap-2 text-[16px] font-bold text-arang">{p.name}{p.popular && <span className="rounded-full bg-kunyit-soft px-2 py-0.5 text-[10.5px] font-bold" style={{ color: '#6B4A00' }}>Populer</span>}</span>
+                          <span className={`flex items-center gap-2 text-[16px] font-bold ${isSel ? 'text-white' : 'text-arang'}`}>{p.name}{p.popular && <span className="rounded-full px-2 py-0.5 text-[10.5px] font-bold" style={isSel ? { background: '#fff', color: '#0B7A6B' } : { background: '#FDF3DC', color: '#6B4A00' }}>Populer</span>}</span>
                           {buyable && (
-                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors" style={isSel ? { borderColor: '#0F9D8A', background: '#0F9D8A' } : { borderColor: '#C9CEC8' }}>{isSel && <Check size={11} color="#fff" strokeWidth={3.5} />}</span>
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors" style={isSel ? { borderColor: '#fff', background: '#fff' } : { borderColor: '#C9CEC8' }}>{isSel && <Check size={11} color="#0B7A6B" strokeWidth={3.5} />}</span>
                           )}
                         </span>
                         {isCur && <span className="absolute -top-2.5 left-5 rounded-full bg-[#0E171C] px-2.5 py-0.5 text-[10.5px] font-bold text-white">Paket Anda</span>}
                         <span className="flex flex-col">
-                          <span className="text-[26px] font-extrabold leading-tight tracking-tight text-arang">{rupiah(price)}</span>
-                          <span className="text-[12px] text-arang-muted">{p.key === 'gratis' ? `maks. ${limitText(p.limits.members)} anggota` : `per bulan · sampai ${limitText(p.limits.members)} anggota`}</span>
+                          <span className={`text-[26px] font-extrabold leading-tight tracking-tight ${isSel ? 'text-white' : 'text-arang'}`}>{rupiah(price)}</span>
+                          <span className={`text-[12px] ${isSel ? 'text-white/80' : 'text-arang-muted'}`}>{p.key === 'gratis' ? `maks. ${limitText(p.limits.members)} anggota` : `per bulan · sampai ${limitText(p.limits.members)} anggota`}</span>
                         </span>
-                        <span className="text-[12.5px] text-arang-body">{p.desc}</span>
-                        <ul className="m-0 flex list-none flex-col gap-1.5 border-t border-line-soft p-0 pt-3 text-[13px] text-arang">
-                          {p.items.map((i) => <li key={i} className="flex gap-2"><Check size={14} className="mt-0.5 shrink-0 text-brand" />{i}</li>)}
+                        <span className={`text-[12.5px] ${isSel ? 'text-white/90' : 'text-arang-body'}`}>{p.desc}</span>
+                        <ul className={`m-0 flex list-none flex-col gap-1.5 border-t p-0 pt-3 text-[13px] ${isSel ? 'border-white/25 text-white' : 'border-line-soft text-arang'}`}>
+                          {p.items.map((i) => <li key={i} className="flex gap-2"><Check size={14} className="mt-0.5 shrink-0" color={isSel ? '#fff' : '#0B7A6B'} />{i}</li>)}
                         </ul>
                         {buyable && tooSmall(p.key as Buyable) && <span className="mt-auto rounded-lg bg-danger-soft px-2.5 py-1.5 text-[12px] font-semibold text-danger">Anggota Anda ({info.seats}) melebihi batas paket ini</span>}
                         {!buyable && <span className="mt-auto text-[12px] text-arang-muted">{isCur ? 'Paket Anda sekarang' : 'Otomatis bila masa paket habis'}</span>}
@@ -270,28 +270,28 @@ export const Pricing: React.FC = () => {
 
               {/* ── Ringkasan pesanan ── */}
               <aside aria-label="Ringkasan pesanan" className="flex h-fit flex-col gap-4 rounded-2xl bg-[#0E171C] p-6 text-white shadow-pop lg:sticky lg:top-0" style={{ color: '#fff' }}>
-                <span className="text-[11.5px] font-bold uppercase tracking-[0.12em]" style={{ color: '#5EE0C9' }}>Ringkasan pesanan</span>
+                <span className="text-[11.5px] font-bold uppercase tracking-[0.12em]" style={{ color: '#FFFFFF' }}>Ringkasan pesanan</span>
                 <div className="leading-tight">
                   <div className="text-[20px] font-extrabold">Paket {LABEL[selected]}</div>
-                  <div className="text-[13px]" style={{ color: '#9FB0B8' }}>{period === 'yearly' ? 'Tahunan · berlaku 12 bulan' : 'Bulanan · berlaku 1 bulan'}</div>
+                  <div className="text-[13px]" style={{ color: '#FFFFFF' }}>{period === 'yearly' ? 'Tahunan · berlaku 12 bulan' : 'Bulanan · berlaku 1 bulan'}</div>
                 </div>
-                <div className="flex flex-col gap-2 border-y border-white/10 py-4 text-[13px]" style={{ color: '#C9D1D6' }}>
+                <div className="flex flex-col gap-2 border-y border-white/10 py-4 text-[13px]" style={{ color: '#FFFFFF' }}>
                   <div className="flex justify-between"><span>Harga paket</span><span>{rupiah(info.prices[selected])} / bulan</span></div>
                   <div className="flex justify-between"><span>Batas anggota</span><span>sampai {limitText(limitOf(selected))}</span></div>
                   <div className="flex justify-between"><span>Durasi ditagih</span><span>× {info.periods[period].charged} bulan</span></div>
-                  {period === 'yearly' && saving > 0 && <div className="flex justify-between" style={{ color: '#F2B33D' }}><span>Hemat</span><span>−{rupiah(info.prices[selected] * saving)}</span></div>}
+                  {period === 'yearly' && saving > 0 && <div className="flex justify-between" style={{ color: '#FFFFFF' }}><span>Hemat</span><span>−{rupiah(info.prices[selected] * saving)}</span></div>}
                 </div>
                 <div className="flex items-end justify-between">
-                  <span className="text-[13px]" style={{ color: '#9FB0B8' }}>Total</span>
+                  <span className="text-[13px]" style={{ color: '#FFFFFF' }}>Total</span>
                   <span className="text-[28px] font-extrabold leading-none tracking-tight">{rupiah(total(selected))}</span>
                 </div>
-                <span className="text-[11.5px] leading-relaxed" style={{ color: '#7F9099' }}>Kode unik Rp1–999 ditambahkan saat tagihan dibuat agar transfer mudah dicocokkan.{info.plan === selected ? ' Masa aktif ditambahkan ke akhir paket Anda sekarang.' : ''}</span>
+                <span className="text-[11.5px] leading-relaxed" style={{ color: '#FFFFFF' }}>Kode unik Rp1–999 ditambahkan saat tagihan dibuat agar transfer mudah dicocokkan.{info.plan === selected ? ' Masa aktif ditambahkan ke akhir paket Anda sekarang.' : ''}</span>
                 <button type="button" onClick={proceed} disabled={!!busy || !!blockReason}
                   className="inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border-0 bg-[#F2B33D] text-[14.5px] font-bold transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50" style={{ color: '#2A1D00' }}>
                   {busy === 'checkout' ? 'Membuat tagihan…' : info.plan === selected ? `Perpanjang ${LABEL[selected]}` : 'Lanjut ke pembayaran'}<ArrowRight size={16} />
                 </button>
-                {blockReason && <span className="text-[12px]" style={{ color: '#F2B33D' }}>{blockReason}</span>}
-                {pay?.status === 'pending' && !(pay.meta.plan === selected && pay.meta.period === period) && <span className="text-[11.5px]" style={{ color: '#9FB0B8' }}>Tagihan {LABEL[pay.meta.plan]} yang belum dibayar akan dibatalkan dan diganti.</span>}
+                {blockReason && <span className="text-[12px]" style={{ color: '#FFFFFF' }}>{blockReason}</span>}
+                {pay?.status === 'pending' && !(pay.meta.plan === selected && pay.meta.period === period) && <span className="text-[11.5px]" style={{ color: '#FFFFFF' }}>Tagihan {LABEL[pay.meta.plan]} yang belum dibayar akan dibatalkan dan diganti.</span>}
               </aside>
             </div>
           ) : pay && (
