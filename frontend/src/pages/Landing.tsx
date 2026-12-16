@@ -290,11 +290,11 @@ export const Landing: React.FC = () => {
         <div className={`${wrap} relative z-10 grid items-center gap-12 py-16 lg:grid-cols-[1fr_1.05fr] lg:gap-14`}>
           <div className="flex flex-col items-center gap-7 text-center lg:items-start lg:text-left" data-aos="fade-up">
             <h1 className="m-0 max-w-[560px] text-[40px] font-extrabold leading-[1.05] tracking-[-0.035em] sm:text-[52px] lg:text-[60px]">
-              Dari ide sampai{' '}
+              Rencanakan, kerjakan,{' '}
               <span className="text-[#F2B33D]">rampung.</span>
             </h1>
             <p className="m-0 max-w-[520px] text-[17px] leading-relaxed md:text-[18px] text-white" >
-              Rencanakan, lacak, dan rampung, manajemen projek klien, jam kerja, dan invoice. Untuk memudahakan pengelolaan proyek kalian dan 
+              Rencanakan, kerjakan, dan rampung, manajemen projek klien, jam kerja, dan invoice. Untuk memudahakan pengelolaan proyek kalian dan 
 meningkatkan produktivitas tim.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 lg:justify-start">
