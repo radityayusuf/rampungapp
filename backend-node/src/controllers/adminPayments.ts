@@ -198,11 +198,13 @@ export async function paymentProof(req: AuthRequest, res: Response): Promise<voi
   if (!guard(req, res)) return;
   const id = parseId(req.params.id);
   const pay = id ? await prisma.payments.findUnique({ where: { id } }) : null;
-  if (!pay?.proof_file) {
+  const proof = pay ? await prisma.payment_proofs.findUnique({ where: { order_id: pay.id } }) : null;
+  const stored = proof?.file_path ?? pay?.proof_file;
+  if (!pay || !stored) {
     res.status(404).json({ message: 'Bukti pembayaran tidak ditemukan.' });
     return;
   }
-  sendProof(res, pay.proof_file, pay.proof_name);
+  sendProof(res, stored, pay.proof_name);
 }
 
 export async function approve(req: AuthRequest, res: Response): Promise<void> {
@@ -341,4 +343,25 @@ export async function putPlans(req: AuthRequest, res: Response): Promise<void> {
   }
   await savePlanConfig(parsed.value, req.user!.id);
   res.json({ config: getPlanConfig() });
+}
+
+/** Riwayat perubahan harga/batas paket untuk audit Superadmin. */
+export async function getPlanHistory(req: AuthRequest, res: Response): Promise<void> {
+  if (!guard(req, res)) return;
+  const rows = await prisma.plan_price_history.findMany({
+    orderBy: { id: 'desc' },
+    take: 50,
+    include: { plan: { select: { code: true, name: true } } },
+  });
+  res.json({
+    history: rows.map((r) => ({
+      id: String(r.id),
+      planCode: r.plan.code,
+      planName: r.plan.name,
+      changedBy: r.changed_by ? String(r.changed_by) : null,
+      oldValue: (() => { try { return r.old_json ? JSON.parse(r.old_json) : null; } catch { return r.old_json; } })(),
+      newValue: (() => { try { return JSON.parse(r.new_json); } catch { return r.new_json; } })(),
+      createdAt: r.created_at,
+    })),
+  });
 }

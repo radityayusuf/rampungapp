@@ -4,11 +4,13 @@ import { useApp } from '../store/AppContext';
 import { go, href } from '../store/router';
 import type { AutomationAction, AutomationTrigger, Priority, TaskStatus } from '../types';
 import { Field, Modal, Pill, PriorityIcon } from './ui';
-import { LABELS, MODULES, PRIORITY, STATUS, STATUS_ORDER } from '../lib/meta';
+import { MODULES, PRIORITY, STATUS, STATUS_ORDER } from '../lib/meta';
 import { relDay, todayISO, errMsg } from '../lib/format';
 import { TEMPLATES } from '../lib/templates';
+import type { TemplateTask } from '../lib/templates';
 import { Pricing } from './Pricing';
 import { api } from '../lib/api';
+import type { ApiProjectTemplate } from '../lib/api';
 
 const CreateTask: React.FC = () => {
   const { createTaskOpen } = useApp();
@@ -18,14 +20,13 @@ const CreateTask: React.FC = () => {
 };
 
 const CreateTaskDialog: React.FC<{ opts: { projectId?: string; status?: TaskStatus } }> = ({ opts }) => {
-  const { closeCreateTask, projects, users, createTask, me, notify } = useApp();
+  const { closeCreateTask, projects, users, createTask, me, notify, mode } = useApp();
   const blank = (projectId: string) => ({
     title: '',
     projectId,
     status: opts.status ?? ('todo' as TaskStatus),
     priority: 'medium' as Priority,
     assigneeId: me.id,
-    label: 'Manajemen',
     dueDate: relDay(3),
     estimatedHours: '' as string,
     isMilestone: false,
@@ -45,7 +46,7 @@ const CreateTaskDialog: React.FC<{ opts: { projectId?: string; status?: TaskStat
     const { estimatedHours, ...rest } = f;
     const t = createTask({ ...rest, title: f.title.trim(), estimatedHours: estimatedHours ? Number(estimatedHours) : undefined, startDate: todayISO() < f.dueDate ? todayISO() : f.dueDate });
     if (another) {
-      setF((prev) => ({ ...blank(prev.projectId), status: prev.status, assigneeId: prev.assigneeId, label: prev.label }));
+      setF((prev) => ({ ...blank(prev.projectId), status: prev.status, assigneeId: prev.assigneeId }));
       setTried(false);
       notify('Tugas dibuat', 'Silakan isi tugas berikutnya.', 'success');
       document.getElementById('nt')?.focus();
@@ -80,12 +81,12 @@ const CreateTaskDialog: React.FC<{ opts: { projectId?: string; status?: TaskStat
 
         <div className={row}>
           <label htmlFor="np" className={lbl}>Proyek <span style={{ color: '#B42318' }}>*</span></label>
-          <select id="np" className="input" value={f.projectId} onChange={(e) => set('projectId', e.target.value)}>{!projects.some((p) => p.id === f.projectId) && <option value="">Pilih proyek…</option>}{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <Select id="np" className="input" value={f.projectId} onChange={(e) => set('projectId', e.target.value)}>{!projects.some((p) => p.id === f.projectId) && <option value="">Pilih proyek…</option>}{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
         </div>
         <div className={row}>
           <label htmlFor="ntype" className={lbl}>Jenis tugas</label>
           <div className="flex items-center gap-2">
-            <select id="ntype" className="input" value={f.isMilestone ? 'milestone' : 'task'} onChange={(e) => set('isMilestone', e.target.value === 'milestone')}><option value="task">Tugas</option><option value="milestone">Milestone</option></select>
+            <Select id="ntype" className="input" value={f.isMilestone ? 'milestone' : 'task'} onChange={(e) => set('isMilestone', e.target.value === 'milestone')}><option value="task">Tugas</option><option value="milestone">Milestone</option></Select>
           </div>
         </div>
 
@@ -93,7 +94,7 @@ const CreateTaskDialog: React.FC<{ opts: { projectId?: string; status?: TaskStat
 
         <div className={row}>
           <label htmlFor="ns" className={lbl}>Status awal</label>
-          <select id="ns" className="input" value={f.status} onChange={(e) => set('status', e.target.value as TaskStatus)}>{STATUS_ORDER.map((s) => <option key={s} value={s}>{STATUS[s].label}</option>)}</select>
+          <Select id="ns" className="input" value={f.status} onChange={(e) => set('status', e.target.value as TaskStatus)}>{STATUS_ORDER.map((s) => <option key={s} value={s}>{STATUS[s].label}</option>)}</Select>
         </div>
 
         <div className="flex flex-col gap-1.5">
@@ -109,17 +110,13 @@ const CreateTaskDialog: React.FC<{ opts: { projectId?: string; status?: TaskStat
         <div className={row}>
           <label htmlFor="na" className={lbl}>Penanggung jawab</label>
           <div className="flex flex-col items-start gap-1">
-            <select id="na" className="input" value={f.assigneeId} onChange={(e) => set('assigneeId', e.target.value)}>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+            <Select id="na" className="input" value={f.assigneeId} onChange={(e) => set('assigneeId', e.target.value)}>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select>
             {f.assigneeId !== me.id && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-brand hover:underline" onClick={() => set('assigneeId', me.id)}>Tugaskan ke saya</button>}
           </div>
         </div>
         <div className={row}>
           <label htmlFor="npr" className={lbl}>Prioritas</label>
-          <div className="flex items-center gap-2"><PriorityIcon priority={f.priority} /><select id="npr" className="input" value={f.priority} onChange={(e) => set('priority', e.target.value as Priority)}>{(Object.keys(PRIORITY) as Priority[]).map((x) => <option key={x} value={x}>{PRIORITY[x].label}</option>)}</select></div>
-        </div>
-        <div className={row}>
-          <label htmlFor="nl" className={lbl}>Label</label>
-          <select id="nl" className="input" value={f.label} onChange={(e) => set('label', e.target.value)}>{Object.keys(LABELS).map((x) => <option key={x}>{x}</option>)}</select>
+          <div className="flex items-center gap-2"><PriorityIcon priority={f.priority} /><Select id="npr" className="input" value={f.priority} onChange={(e) => set('priority', e.target.value as Priority)}>{(Object.keys(PRIORITY) as Priority[]).map((x) => <option key={x} value={x}>{PRIORITY[x].label}</option>)}</Select></div>
         </div>
         <div className={row}>
           <label htmlFor="nd" className={lbl}>Tenggat</label>
@@ -136,31 +133,41 @@ const CreateTaskDialog: React.FC<{ opts: { projectId?: string; status?: TaskStat
 };
 
 const CreateProject: React.FC = () => {
-  const { modal, setModal, createProject, spaces, clients, createSpace, me, canManage } = useApp();
+  const { modal, setModal, createProject, spaces, clients, createSpace, me, canManage, mode } = useApp();
   const [f, setF] = useState({ name: '', spaceId: '', clientId: '', dueDate: relDay(30), budget: '', newSpace: '', template: 'kosong' });
+  const [custom, setCustom] = useState<ApiProjectTemplate[]>([]);
   const close = () => setModal(null);
   const open = modal === 'project';
+  useEffect(() => {
+    if (!open || mode !== 'server') return;
+    api.projectTemplates().then((r) => setCustom(r.templates)).catch(() => undefined);
+  }, [open, mode]);
+  const selectedCustom = f.template.startsWith('db:') ? custom.find((t) => `db:${t.id}` === f.template) : undefined;
+  const hint = selectedCustom ? `${selectedCustom.tasks.length} tugas dari template workspace.` : TEMPLATES.find((t) => t.key === f.template)?.desc;
   const submit = () => {
     if (!f.name.trim()) return;
     let spaceId = f.spaceId || spaces[0]?.id;
     if (f.newSpace.trim()) spaceId = createSpace(f.newSpace.trim());
-    const p = createProject({ name: f.name.trim(), shortName: f.name.trim(), spaceId, clientId: f.clientId || undefined, dueDate: f.dueDate, budget: Number(f.budget) * 1_000_000 || 0, memberIds: [me.id] }, f.template);
+    const template: string | TemplateTask[] = selectedCustom
+      ? selectedCustom.tasks.map((t) => ({ ...t, priority: t.priority as Priority }))
+      : f.template;
+    const p = createProject({ name: f.name.trim(), shortName: f.name.trim(), spaceId, clientId: f.clientId || undefined, dueDate: f.dueDate, budget: Number(f.budget) * 1_000_000 || 0, memberIds: [me.id] }, template);
     if (!p) return;
     setF({ name: '', spaceId: '', clientId: '', dueDate: relDay(30), budget: '', newSpace: '', template: 'kosong' });
     close();
-    go(href.proyek(p.id));
+    go(href.dashboard(p.id));
   };
   return (
     <Modal open={open} onClose={close} title="Proyek baru" footer={<><button type="button" className="btn btn-outline" onClick={close}>Batal</button><button type="button" className="btn btn-primary" disabled={!f.name.trim()} onClick={submit}>Buat proyek</button></>}>
       <div className="flex flex-col gap-4">
         <Field label="Nama proyek" htmlFor="pn"><input id="pn" autoFocus className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Space" htmlFor="psp"><select id="psp" className="input" value={f.spaceId} onChange={(e) => setF({ ...f, spaceId: e.target.value })}>{spaces.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
+          <Field label="Space" htmlFor="psp"><Select id="psp" className="input" value={f.spaceId} onChange={(e) => setF({ ...f, spaceId: e.target.value })}>{spaces.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></Field>
           <Field label="Atau space baru" htmlFor="pns"><input id="pns" className="input" placeholder="Nama space" value={f.newSpace} onChange={(e) => setF({ ...f, newSpace: e.target.value })} /></Field>
-          <Field label="Klien (opsional)" htmlFor="pc"><select id="pc" className="input" value={f.clientId} onChange={(e) => setF({ ...f, clientId: e.target.value })}><option value="">–</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.company}</option>)}</select></Field>
+          <Field label="Klien (opsional)" htmlFor="pc"><Select id="pc" className="input" value={f.clientId} onChange={(e) => setF({ ...f, clientId: e.target.value })}><option value="">–</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.company}</option>)}</Select></Field>
           <Field label="Tenggat" htmlFor="pd"><input id="pd" type="date" className="input" value={f.dueDate} onChange={(e) => e.target.value && setF({ ...f, dueDate: e.target.value })} /></Field>
         </div>
-        <Field label="Template" htmlFor="ptpl" hint={TEMPLATES.find((t) => t.key === f.template)?.desc}><select id="ptpl" className="input" value={f.template} onChange={(e) => setF({ ...f, template: e.target.value })}>{TEMPLATES.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select></Field>
+        <Field label="Template" htmlFor="ptpl" hint={hint}><Select id="ptpl" className="input" value={f.template} onChange={(e) => setF({ ...f, template: e.target.value })}>{TEMPLATES.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}{custom.length > 0 && <optgroup label="Template workspace">{custom.map((t) => <option key={t.id} value={`db:${t.id}`}>{t.name}</option>)}</optgroup>}</Select></Field>
         {canManage && <Field label="Anggaran (juta rupiah, opsional)" htmlFor="pb"><input id="pb" type="number" min={0} className="input" value={f.budget} onChange={(e) => setF({ ...f, budget: e.target.value })} /></Field>}
       </div>
     </Modal>
@@ -197,15 +204,15 @@ const Automation: React.FC = () => {
         <div className="flex flex-col gap-2.5">
           {automations.map((a) => (
             <div key={a.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-3.5"><div className="flex min-w-0 flex-col gap-0.5"><span className="text-sm font-bold">{a.name}</span><span className="text-xs text-arang-muted">Jalan {a.runCount} kali{isWa(a.action) && waOff(a.trigger) ? ' · dilewati selama WhatsApp belum aktif' : ''}</span></div>
-              <div className="flex items-center gap-2"><button type="button" role="switch" aria-checked={a.isActive} aria-label={a.name} onClick={() => toggleAutomation(a.id)} className="relative h-7 w-12 cursor-pointer rounded-full border-0" style={{ background: a.isActive ? '#0B7A6B' : '#C9CEC8' }}><span className="absolute top-1 h-5 w-5 rounded-full bg-white transition-all" style={{ left: a.isActive ? 24 : 4 }} /></button><button type="button" aria-label="Hapus aturan" className="btn-icon" onClick={() => deleteAutomation(a.id)}><Trash2 size={15} /></button></div></div>
+              <div className="flex items-center gap-2"><button type="button" role="switch" aria-checked={a.isActive} aria-label={a.name} onClick={() => toggleAutomation(a.id)} className="relative h-7 w-12 cursor-pointer rounded-full border-0" style={{ background: a.isActive ? '#0B7A6B' : '#C9CEC8' }}><span className="absolute top-1 h-5 w-5 rounded-full bg-white transition-all" style={{ left: a.isActive ? 24 : 4 }} /></button><button type="button" aria-label="Hapus aturan" className="btn-icon" onClick={() => confirmDialog(`Hapus otomatisasi "${a.name}"?`).then((ok) => ok && deleteAutomation(a.id))}><Trash2 size={15} /></button></div></div>
           ))}
           {!automations.length && <span className="text-sm text-arang-muted">Belum ada aturan.</span>}
         </div>
         <div className="flex flex-col gap-3 rounded-xl bg-canvas p-4"><h3 className="m-0 text-sm font-bold">Aturan baru: jika–maka</h3>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Jika" htmlFor="at"><select id="at" className="input input-sm" value={f.trigger} onChange={(e) => { const trigger = e.target.value as AutomationTrigger; setF({ ...f, trigger, action: isWa(f.action) && waOff(trigger) ? 'notify_assignee' : f.action }); }}><option value="status_changed">Status berubah</option><option value="task_created">Tugas dibuat</option><option value="due_soon">Tenggat besok</option></select></Field>
-            <Field label="Ke status" htmlFor="av"><select id="av" className="input input-sm" disabled={f.trigger !== 'status_changed'} value={f.triggerValue} onChange={(e) => setF({ ...f, triggerValue: e.target.value as TaskStatus })}>{STATUS_ORDER.map((s) => <option key={s} value={s}>{STATUS[s].label}</option>)}</select></Field>
-            <Field label="Maka" htmlFor="aa"><select id="aa" className="input input-sm" value={f.action} onChange={(e) => setF({ ...f, action: e.target.value as AutomationAction })}>{(Object.keys(actionLabel) as AutomationAction[]).filter((k) => !isWa(k) || !waOff(f.trigger)).map((k) => <option key={k} value={k}>{actionLabel[k]}</option>)}</select></Field>
+            <Field label="Jika" htmlFor="at"><Select id="at" className="input input-sm" value={f.trigger} onChange={(e) => { const trigger = e.target.value as AutomationTrigger; setF({ ...f, trigger, action: isWa(f.action) && waOff(trigger) ? 'notify_assignee' : f.action }); }}><option value="status_changed">Status berubah</option><option value="task_created">Tugas dibuat</option><option value="due_soon">Tenggat besok</option></Select></Field>
+            <Field label="Ke status" htmlFor="av"><Select id="av" className="input input-sm" disabled={f.trigger !== 'status_changed'} value={f.triggerValue} onChange={(e) => setF({ ...f, triggerValue: e.target.value as TaskStatus })}>{STATUS_ORDER.map((s) => <option key={s} value={s}>{STATUS[s].label}</option>)}</Select></Field>
+            <Field label="Maka" htmlFor="aa"><Select id="aa" className="input input-sm" value={f.action} onChange={(e) => setF({ ...f, action: e.target.value as AutomationAction })}>{(Object.keys(actionLabel) as AutomationAction[]).filter((k) => !isWa(k) || !waOff(f.trigger)).map((k) => <option key={k} value={k}>{actionLabel[k]}</option>)}</Select></Field>
           </div>
           <button type="button" className="btn btn-primary self-start" onClick={() => addAutomation({ name: `${trigLabel(f.trigger, f.triggerValue)} → ${actionLabel[f.action]}`, trigger: f.trigger, triggerValue: f.trigger === 'status_changed' ? f.triggerValue : undefined, action: f.action })}>Simpan aturan</button>
         </div>
@@ -221,7 +228,7 @@ const AI: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const [source, setSource] = useState<{ kind: 'ai' | 'template'; model?: string } | null>(null);
-  const [list, setList] = useState<{ title: string; label: string; days: number }[]>([]);
+  const [list, setList] = useState<{ title: string; days: number }[]>([]);
   const close = () => setModal(null);
 
   const gen = async () => {
@@ -234,7 +241,7 @@ const AI: React.FC = () => {
       const res = await api.aiBreakdown({ title: x });
       // Jadwal usulan: dibagi merata dari 2 hari ke depan sampai ~3 minggu, sesuai jumlah langkah.
       const n = res.subtasks.length;
-      setList(res.subtasks.map((s, i) => ({ title: s.title, label: res.suggestedLabel || 'Manajemen', days: n > 1 ? Math.round(2 + (i * 19) / (n - 1)) : 7 })));
+      setList(res.subtasks.map((s, i) => ({ title: s.title, days: n > 1 ? Math.round(2 + (i * 19) / (n - 1)) : 7 })));
       setSource({ kind: res.source, model: res.model });
     } catch (e) {
       setSource(null);
@@ -246,7 +253,7 @@ const AI: React.FC = () => {
   const add = () => {
     const pid = projectId || projects[0]?.id;
     if (!pid) return;
-    list.forEach((t) => createTask({ projectId: pid, title: t.title, label: t.label, dueDate: relDay(t.days), status: 'todo' }));
+    list.forEach((t) => createTask({ projectId: pid, title: t.title, dueDate: relDay(t.days), status: 'todo' }));
     notify('Tugas ditambahkan', `${list.length} tugas masuk ke kolom Ide.`, 'success');
     setList([]); setIdea(''); setSource(null); close();
   };
@@ -259,11 +266,11 @@ const AI: React.FC = () => {
           {mode !== 'server' ? 'Perlu masuk dengan akun.' : integrations === null ? '' : aiOn ? `Dihasilkan oleh model ${integrations.ai.model}.` : 'AI belum dikonfigurasi di server, jadi hasilnya dari template kata kunci (bukan AI).'}
         </p>
         <Field label="Ide kamu" htmlFor="ai-i"><textarea id="ai-i" className="input min-h-[80px]" maxLength={200} placeholder="Contoh: landing page promo akhir tahun" value={idea} onChange={(e) => setIdea(e.target.value)} /></Field>
-        <Field label="Masukkan ke proyek" htmlFor="ai-p"><select id="ai-p" className="input" value={projectId || projects[0]?.id} onChange={(e) => setProjectId(e.target.value)} disabled={!projects.length}>{projects.length ? projects.map((p) => <option key={p.id} value={p.id}>{p.shortName}</option>) : <option>Belum ada proyek</option>}</select></Field>
+        <Field label="Masukkan ke proyek" htmlFor="ai-p"><Select id="ai-p" className="input" value={projectId || projects[0]?.id} onChange={(e) => setProjectId(e.target.value)} disabled={!projects.length}>{projects.length ? projects.map((p) => <option key={p.id} value={p.id}>{p.shortName}</option>) : <option>Belum ada proyek</option>}</Select></Field>
         <button type="button" className="btn btn-kunyit self-start" disabled={!idea.trim() || loading || !projects.length} onClick={gen}><Sparkles size={15} />{loading ? 'Menganalisis...' : aiOn ? 'Pecah jadi tugas (AI)' : 'Pecah jadi tugas'}</button>
         {err && <span role="alert" className="text-sm font-semibold" style={{ color: '#B42318' }}>{err}</span>}
         {source && <Pill bg={source.kind === 'ai' ? '#E3F3F0' : '#FDF3DC'} fg={source.kind === 'ai' ? '#0B5F54' : '#6B4A00'} className="self-start font-bold">{source.kind === 'ai' ? `Dihasilkan AI · ${source.model}` : 'Template kata kunci, bukan AI'}</Pill>}
-        {list.length > 0 && <ol className="m-0 flex list-none flex-col gap-2 p-0">{list.map((t, i) => <li key={i} className="flex items-center justify-between gap-3 rounded-[10px] border border-line px-3.5 py-2.5 text-sm"><span className="font-semibold">{t.title}</span><span className="shrink-0 text-xs text-arang-muted">{t.label} · tenggat +{t.days} hari</span></li>)}</ol>}
+        {list.length > 0 && <ol className="m-0 flex list-none flex-col gap-2 p-0">{list.map((t, i) => <li key={i} className="flex items-center justify-between gap-3 rounded-[10px] border border-line px-3.5 py-2.5 text-sm"><span className="font-semibold">{t.title}</span><span className="shrink-0 text-xs text-arang-muted">Tenggat +{t.days} hari</span></li>)}</ol>}
       </div>
     </Modal>
   );
@@ -333,6 +340,8 @@ const WhatsApp: React.FC = () => {
 };
 
 import { CommandPalette } from './CommandPalette';
+import { Select } from './Select';
+import { confirmDialog } from './Confirm';
 
 export const GlobalModals: React.FC = () => (
   <>

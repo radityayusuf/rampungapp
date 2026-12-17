@@ -83,10 +83,7 @@ export interface Project {
   dueDate: string;
   status: 'active' | 'completed' | 'on_hold';
   docsContent: string;
-  /** Anggota yang boleh membuka proyek ini (pemilik/admin workspace selalu bisa). */
   memberIds: string[];
-  /** Pembuat proyek; boleh mengatur anggota proyek. Diisi server. */
-  ownerId?: string;
   clientPortalEnabled: boolean;
   portalToken?: string;
 }
@@ -267,14 +264,17 @@ export type Route =
   | { page: 'beranda' }
   | { page: 'tugas-saya' }
   | { page: 'inbox' }
-  | { page: 'dashboard' }
-  | { page: 'proyek'; projectId: string; view: ProjectView }
+  | { page: 'dashboard'; projectId?: string; view?: ProjectView }
   | { page: 'tugas'; taskId: string }
   | { page: 'time' }
   | { page: 'crm'; tab: 'pipeline' | 'klien' | 'portal' }
   | { page: 'keuangan' }
   | { page: 'sdm' }
   | { page: 'pengaturan' }
+  | { page: 'anggota' }
+  | { page: 'otomasi' }
+  | { page: 'space' }
+  | { page: 'template' }
   | { page: 'integrasi' }
   | { page: 'gabung'; token: string }
   | { page: 'portal'; token: string }

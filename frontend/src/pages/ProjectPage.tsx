@@ -1,15 +1,16 @@
-import React, { useMemo, useState } from 'react';
-import { Calendar as CalendarIcon, CheckSquare, ChevronLeft, ChevronRight, Download, MessageSquare, Paperclip, Pencil, Plus, Search, Settings2, Sparkles, X, Zap } from 'lucide-react';
-import { ProjectSettingsDialog } from '../components/ProjectSettingsDialog';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Calendar as CalendarIcon, CheckSquare, ChevronLeft, ChevronRight, Download, MessageSquare, Paperclip, Pencil, Plus, Search, Sparkles, Trash2, X, Zap } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { useIsMobile } from '../lib/useMedia';
 import { go, href } from '../store/router';
 import type { ProjectView, Task, TaskStatus } from '../types';
-import { Avatar, Empty, IssueTypeIcon, LabelPill, Modal, Pill, PriorityIcon, PriorityText, Progress, StatusPill } from '../components/ui';
+import { Avatar, Empty, IssueTypeIcon, Modal, Pill, PriorityIcon, PriorityText, Progress, StatusPill } from '../components/ui';
 import { PROJECT_VIEWS } from '../components/AppShell';
 import { PRIORITY, STATUS, STATUS_ORDER } from '../lib/meta';
 import { BULAN_PANJANG, HARI, addDays, diffDays, exportCsv, fmtDue, fmtDate, isOverdue, parseISODate, pct, todayISO, toISODate, errMsg } from '../lib/format';
 import { api, AiSummarizeResult } from '../lib/api';
+import { Select } from '../components/Select';
+import { ProjectSettingsDialog } from '../components/ProjectSettingsDialog';
 
 
 const subDone = (t: Task) => t.subtasks.filter((s) => s.completed).length;
@@ -32,10 +33,9 @@ const Card: React.FC<{ t: Task; onDragStart: (id: string) => void }> = ({ t, onD
     >
       <span className="line-clamp-3 text-[13.5px] font-medium leading-snug">{t.title}</span>
 
-      {(t.label || t.isMilestone) && (
+      {t.isMilestone && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {t.label && <LabelPill label={t.label} />}
-          {t.isMilestone && <span className="rounded-md bg-kunyit-soft px-1.5 py-[2px] text-[11px] font-bold" style={{ color: '#6B4A00' }}>Milestone</span>}
+          <span className="rounded-md bg-kunyit-soft px-1.5 py-[2px] text-[11px] font-bold" style={{ color: '#6B4A00' }}>Milestone</span>
         </div>
       )}
 
@@ -227,9 +227,9 @@ const ListView: React.FC<{ tasks: Task[]; projectId: string }> = ({ tasks, proje
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[13px] text-arang-muted">{tasks.length} tugas</span>
         <label className="flex items-center gap-2 text-[13px] text-arang-body">Kelompokkan
-          <select className="input input-sm w-auto" value={group} onChange={(e) => setGroup(e.target.value as typeof group)}>
+          <Select className="input input-sm w-auto" value={group} onChange={(e) => setGroup(e.target.value as typeof group)}>
             <option value="none">Tidak ada</option><option value="status">Status</option><option value="orang">Penanggung jawab</option>
-          </select>
+          </Select>
         </label>
       </div>
       <div className="card overflow-x-auto">
@@ -242,7 +242,6 @@ const ListView: React.FC<{ tasks: Task[]; projectId: string }> = ({ tasks, proje
               <Th k="status" className="w-[140px]">Status</Th>
               <Th k="assignee" className="w-[180px]">Penanggung jawab</Th>
               <Th k="priority" className="w-[110px]">Prioritas</Th>
-              <Th className="w-[110px]">Label</Th>
               <Th k="due" className="w-[96px]">Tenggat</Th>
               <Th k="created" className="w-[96px] pr-4">Dibuat</Th>
             </tr>
@@ -261,18 +260,17 @@ const ListView: React.FC<{ tasks: Task[]; projectId: string }> = ({ tasks, proje
                     <td className="px-3 py-1.5"><a href={href.tugas(t.id)} className="block truncate font-medium" style={{ color: '#1F2933' }} title={t.title}>{t.title}</a></td>
                     <td className="px-3 py-1.5">
                       <label className="sr-only" htmlFor={`ls-${t.id}`}>Status {t.title}</label>
-                      <select id={`ls-${t.id}`} value={t.status} onChange={(e) => moveTask(t.id, e.target.value as TaskStatus)} className="h-7 cursor-pointer rounded-[4px] border-0 px-1.5 text-[11px] font-bold uppercase tracking-[0.04em] outline-none" style={{ background: STATUS[t.status].bg, color: STATUS[t.status].fg }}>
+                      <Select id={`ls-${t.id}`} value={t.status} onChange={(e) => moveTask(t.id, e.target.value as TaskStatus)} className="h-7 cursor-pointer rounded-[4px] border-0 px-1.5 text-[11px] font-bold uppercase tracking-[0.04em] outline-none" style={{ background: STATUS[t.status].bg, color: STATUS[t.status].fg }}>
                         {STATUS_ORDER.map((s) => <option key={s} value={s}>{STATUS[s].label}</option>)}
-                      </select>
+                      </Select>
                     </td>
                     <td className="px-3 py-1.5">
                       <span className="flex items-center gap-1.5"><Avatar userId={t.assigneeId} size={22} />
                         <label className="sr-only" htmlFor={`la-${t.id}`}>Penanggung jawab {t.title}</label>
-                        <select id={`la-${t.id}`} className={ghostSel} value={t.assigneeId} onChange={(e) => updateTask(t.id, { assigneeId: e.target.value })}>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+                        <Select id={`la-${t.id}`} className={ghostSel} value={t.assigneeId} onChange={(e) => updateTask(t.id, { assigneeId: e.target.value })}>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select>
                       </span>
                     </td>
                     <td className="px-3 py-1.5"><span className="flex items-center gap-1.5"><PriorityIcon priority={t.priority} /><PriorityText priority={t.priority} /></span></td>
-                    <td className="px-3 py-1.5">{t.label && <LabelPill label={t.label} />}</td>
                     <td className="whitespace-nowrap px-3 py-1.5 text-[13px] font-medium" style={{ color: late ? '#B42318' : '#3D4750' }}>{fmtDate(t.dueDate)}</td>
                     <td className="whitespace-nowrap py-1.5 pl-3 pr-4 text-[13px] text-arang-muted">{fmtDate(t.createdAt.slice(0, 10))}</td>
                   </tr>
@@ -392,9 +390,9 @@ const TableView: React.FC<{ tasks: Task[] }> = ({ tasks }) => {
               <tr key={t.id} className="border-t border-line-soft hover:bg-canvas-subtle">
                 <td className="whitespace-nowrap py-1.5 pl-5 pr-3"><span className="inline-flex items-center gap-1.5"><IssueTypeIcon size={15} milestone={t.isMilestone} /><a href={href.tugas(t.id)} className="text-[12.5px] font-semibold">{taskKey(t.id)}</a></span></td>
                 <td className="py-2 px-3 font-semibold"><a href={href.tugas(t.id)} style={{ color: '#1F2933' }}>{t.title}</a></td>
-                <td className="px-3 py-2"><label className="sr-only" htmlFor={`s-${t.id}`}>Status</label><select id={`s-${t.id}`} className={ghostSel} value={t.status} onChange={(e) => moveTask(t.id, e.target.value as TaskStatus)}>{STATUS_ORDER.map((s) => <option key={s} value={s}>{STATUS[s].label}</option>)}</select></td>
-                <td className="px-3 py-2"><label className="sr-only" htmlFor={`a-${t.id}`}>Penanggung jawab</label><select id={`a-${t.id}`} className={ghostSel} value={t.assigneeId} onChange={(e) => updateTask(t.id, { assigneeId: e.target.value })}>{users.map((u) => <option key={u.id} value={u.id}>{u.shortName}</option>)}</select></td>
-                <td className="px-3 py-2"><label className="sr-only" htmlFor={`p-${t.id}`}>Prioritas</label><select id={`p-${t.id}`} className={ghostSel} value={t.priority} onChange={(e) => updateTask(t.id, { priority: e.target.value as Task['priority'] })}>{(Object.keys(PRIORITY) as Task['priority'][]).map((p) => <option key={p} value={p}>{PRIORITY[p].label}</option>)}</select></td>
+                <td className="px-3 py-2"><label className="sr-only" htmlFor={`s-${t.id}`}>Status</label><Select id={`s-${t.id}`} className={ghostSel} value={t.status} onChange={(e) => moveTask(t.id, e.target.value as TaskStatus)}>{STATUS_ORDER.map((s) => <option key={s} value={s}>{STATUS[s].label}</option>)}</Select></td>
+                <td className="px-3 py-2"><label className="sr-only" htmlFor={`a-${t.id}`}>Penanggung jawab</label><Select id={`a-${t.id}`} className={ghostSel} value={t.assigneeId} onChange={(e) => updateTask(t.id, { assigneeId: e.target.value })}>{users.map((u) => <option key={u.id} value={u.id}>{u.shortName}</option>)}</Select></td>
+                <td className="px-3 py-2"><label className="sr-only" htmlFor={`p-${t.id}`}>Prioritas</label><Select id={`p-${t.id}`} className={ghostSel} value={t.priority} onChange={(e) => updateTask(t.id, { priority: e.target.value as Task['priority'] })}>{(Object.keys(PRIORITY) as Task['priority'][]).map((p) => <option key={p} value={p}>{PRIORITY[p].label}</option>)}</Select></td>
                 <td className="px-3 py-2"><label className="sr-only" htmlFor={`m-${t.id}`}>Mulai</label><input id={`m-${t.id}`} type="date" className={ghostSel} value={t.startDate} onChange={(e) => e.target.value && updateTask(t.id, { startDate: e.target.value })} /></td>
                 <td className="px-3 py-2"><label className="sr-only" htmlFor={`d-${t.id}`}>Tenggat</label><input id={`d-${t.id}`} type="date" className={ghostSel} value={t.dueDate} onChange={(e) => e.target.value && updateTask(t.id, { dueDate: e.target.value })} /></td>
                 <td className="px-3 py-2 text-arang-muted">{t.estimatedHours ? `${t.estimatedHours} j` : '–'}</td>
@@ -469,7 +467,7 @@ const DeleteProjectDialog: React.FC<{ projectId: string; onClose: () => void }> 
 };
 
 /* ---------------- Halaman ---------------- */
-export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = ({ projectId, view }) => {
+export const ProjectWorkspace: React.FC<{ projectId: string; view: ProjectView }> = ({ projectId, view }) => {
   const { projects, tasks, users, me, openCreateTask, setModal, workspace, automations, clients, notify, mode, taskKey, canManage } = useApp();
   const [removing, setRemoving] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -483,6 +481,8 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
   const [aiSummary, setAiSummary] = useState<AiSummarizeResult | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiModal, setAiModal] = useState(false);
+  const restoredFor = useRef<string | null>(null);
+  const rememberedFor = useRef<string | null>(null);
   const p = projects.find((x) => x.id === projectId);
   const all = useMemo(() => tasks.filter((t) => t.projectId === projectId), [tasks, projectId]);
   const list = useMemo(() => all.filter((t) => {
@@ -496,7 +496,39 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
     return true;
   }), [all, q, who, prio, onlyMine, onlyHigh, onlyDueSoon, onlyAttach, me.id]);
 
-  if (!p) return <Empty title="Proyek tidak ditemukan" text="Proyek ini mungkin sudah dihapus."><a className="btn btn-primary" href={href.dashboard}>Ke dashboard</a></Empty>;
+  // Pulihkan tampilan & filter terakhir proyek dari server (sekali per proyek).
+  useEffect(() => {
+    if (mode !== 'server' || restoredFor.current === projectId) return;
+    restoredFor.current = projectId;
+    api.projectViews(projectId).then((r) => {
+      const last = r.views[0];
+      if (!last) return;
+      const cfg = (last.config ?? {}) as Record<string, unknown>;
+      if (typeof cfg.q === 'string') setQ(cfg.q);
+      if (typeof cfg.who === 'string') setWho(cfg.who);
+      if (typeof cfg.prio === 'string') setPrio(cfg.prio);
+      if (typeof cfg.onlyMine === 'boolean') setOnlyMine(cfg.onlyMine);
+      if (typeof cfg.onlyHigh === 'boolean') setOnlyHigh(cfg.onlyHigh);
+      if (typeof cfg.onlyDueSoon === 'boolean') setOnlyDueSoon(cfg.onlyDueSoon);
+      if (typeof cfg.onlyAttach === 'boolean') setOnlyAttach(cfg.onlyAttach);
+      // Tautan proyek default membuka papan; bila tampilan terakhir berbeda, lanjutkan ke sana.
+      if (view === 'kanban' && last.type !== 'kanban') go(href.dashboard(projectId, last.type as ProjectView));
+    }).catch(() => undefined);
+    // Sengaja hanya berjalan saat proyek berganti; nilai `view` yang dibaca adalah nilai saat tiba.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, mode]);
+
+  // Ingat tampilan yang sedang dibuka beserta filternya (lewati pemanggilan pertama per proyek
+  // agar konfigurasi tersimpan tidak tertimpa nilai awal kosong sebelum pulih).
+  useEffect(() => {
+    if (mode !== 'server') return;
+    if (rememberedFor.current !== projectId) { rememberedFor.current = projectId; return; }
+    api.rememberProjectView(projectId, view, { q, who, prio, onlyMine, onlyHigh, onlyDueSoon, onlyAttach }).catch(() => undefined);
+    // Konfigurasi filter dibaca apa adanya saat tampilan berganti, bukan setiap ketikan.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, view, mode]);
+
+  if (!p) return <Empty title="Proyek tidak ditemukan" text="Proyek ini mungkin sudah dihapus."><a className="btn btn-primary" href={href.dashboard()}>Ke dashboard</a></Empty>;
   const done = all.filter((t) => t.status === 'done').length;
   const client = clients.find((c) => c.id === p.clientId);
 
@@ -514,6 +546,17 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
     }
   };
 
+  const resetFiltersAndView = async () => {
+    setOnlyMine(false); setOnlyHigh(false); setOnlyDueSoon(false); setOnlyAttach(false);
+    setQ(''); setWho('all'); setPrio('all');
+    if (mode !== 'server') return;
+    try {
+      const r = await api.projectViews(p!.id);
+      await Promise.all(r.views.map((v) => api.deleteProjectView(p!.id, v.id)));
+      notify('Tampilan tersimpan direset', 'Proyek akan dibuka dari papan dengan filter kosong.', 'success');
+    } catch { /* reset lokal sudah terjadi */ }
+  };
+
   const handleExportCsv = () => {
     const rows = [
       [
@@ -522,7 +565,6 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
         'Status',
         'Prioritas',
         'Penanggung Jawab',
-        'Label',
         'Tanggal Mulai',
         'Tenggat Waktu',
         'Subtask Selesai',
@@ -535,7 +577,6 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
         STATUS[t.status]?.label || t.status,
         PRIORITY[t.priority]?.label || t.priority,
         users.find((u) => u.id === t.assigneeId)?.name || 'Belum ditugaskan',
-        t.label,
         t.startDate || '',
         t.dueDate,
         subDone(t),
@@ -551,7 +592,7 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
     <div className="flex flex-col">
       <header className="flex flex-col gap-3 px-4 pt-5 sm:px-8">
         <nav aria-label="Jejak halaman" className="flex items-center gap-1.5 text-[13px] text-arang-muted">
-          <a href={href.dashboard} className="hover:text-brand" style={{ color: '#5B6670' }}>Proyek</a><span aria-hidden="true">/</span>
+          <a href={href.dashboard()} className="hover:text-brand" style={{ color: '#5B6670' }}>Proyek</a><span aria-hidden="true">/</span>
           <span className="truncate font-medium" style={{ color: '#3D4750' }}>{p.name}</span>
         </nav>
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -566,19 +607,14 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
             <div className="mr-1 flex" aria-label="Anggota proyek">{p.memberIds.map((id, i) => <span key={id} style={{ marginLeft: i ? -6 : 0 }}><Avatar userId={id} size={30} ring /></span>)}</div>
             <button type="button" className="btn btn-outline btn-sm" onClick={handleExportCsv} title="Ekspor daftar tugas ke CSV/Excel"><Download size={14} />Ekspor CSV</button>
             <button type="button" className="btn btn-outline btn-sm" onClick={handleAiSummary}><Sparkles size={14} />Ringkas AI</button>
-            {canManage && workspace.plan !== 'gratis' && <button type="button" className="btn btn-outline btn-sm" onClick={() => setModal('automation')}><Zap size={14} />Otomasi · {automations.filter((a) => a.isActive).length}</button>}
-            <button type="button" className="btn btn-outline btn-sm" onClick={() => setEditing(true)}><Settings2 size={14} />Pengaturan</button>
+            {canManage && workspace.plan !== 'gratis' && <a className="btn btn-outline btn-sm" href={href.otomasi}><Zap size={14} />Otomasi · {automations.filter((a) => a.isActive).length}</a>}
+            {canManage && <button type="button" className="btn btn-outline btn-sm text-danger" onClick={() => setRemoving(true)}><Trash2 size={14} />Hapus proyek</button>}
             <button type="button" className="btn btn-primary btn-sm" onClick={() => openCreateTask({ projectId })}><Plus size={15} />Tugas baru</button>
           </div>
         </div>
       </header>
 
       <div className="mt-3 flex flex-col gap-2.5 border-b border-line px-4 pb-3 sm:px-8">
-        {/* Tab tampilan hanya di ponsel/tablet; di desktop ada di sidebar proyek */}
-        <nav aria-label="Tampilan proyek" className="-mx-4 flex gap-1 overflow-x-auto border-b border-line-soft px-4 text-sm lg:hidden">
-          {PROJECT_VIEWS.map((v) => <a key={v.key} href={href.proyek(p.id, v.key)} aria-current={view === v.key ? 'page' : undefined} className="flex h-10 shrink-0 items-center gap-1.5 border-b-2 px-3 text-[13.5px] font-semibold" style={view === v.key ? { borderColor: '#0F9D8A', color: '#0B5F54' } : { borderColor: 'transparent', color: '#5B6670' }}>{v.label}</a>)}
-        </nav>
-
         {view !== 'docs' && (
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-full sm:w-auto"><Search size={14} className="pointer-events-none absolute left-2.5 top-[9px] text-arang-muted" /><label htmlFor="cari" className="sr-only">Cari tugas</label><input id="cari" type="search" placeholder="Cari tugas…" value={q} onChange={(e) => setQ(e.target.value)} className="input input-sm w-full pl-8 sm:w-[200px]" /></div>
@@ -601,7 +637,7 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
             </div>
 
             <label htmlFor="f-prio" className="sr-only">Prioritas</label>
-            <select id="f-prio" className="input input-sm w-auto" value={prio} onChange={(e) => setPrio(e.target.value)}><option value="all">Semua prioritas</option>{(Object.keys(PRIORITY) as Task['priority'][]).map((x) => <option key={x} value={x}>{PRIORITY[x].label}</option>)}</select>
+            <Select id="f-prio" className="input input-sm w-auto" value={prio} onChange={(e) => setPrio(e.target.value)}><option value="all">Semua prioritas</option>{(Object.keys(PRIORITY) as Task['priority'][]).map((x) => <option key={x} value={x}>{PRIORITY[x].label}</option>)}</Select>
 
             <span className="mx-1 hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
             {([
@@ -612,13 +648,22 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
             ] as const).map(([label, on, set]) => (
               <button key={label} type="button" aria-pressed={on} onClick={() => set(!on)} className={`h-8 cursor-pointer rounded-lg border px-2.5 text-[13px] font-semibold transition-colors ${on ? 'border-brand-bright bg-brand-soft text-brand-ink' : 'border-line bg-white text-arang-body hover:border-line-strong hover:bg-canvas-subtle'}`}>{label}</button>
             ))}
-            {(onlyMine || onlyHigh || onlyDueSoon || onlyAttach || q || who !== 'all' || prio !== 'all') && (
-              <button type="button" onClick={() => { setOnlyMine(false); setOnlyHigh(false); setOnlyDueSoon(false); setOnlyAttach(false); setQ(''); setWho('all'); setPrio('all'); }} className="cursor-pointer border-0 bg-transparent px-1.5 text-[13px] font-semibold text-arang-muted underline hover:text-danger">Atur ulang</button>
+            {(mode === 'server' || onlyMine || onlyHigh || onlyDueSoon || onlyAttach || q || who !== 'all' || prio !== 'all') && (
+              <button type="button" onClick={resetFiltersAndView} className="cursor-pointer border-0 bg-transparent px-1.5 text-[13px] font-semibold text-arang-muted underline hover:text-danger">Atur ulang</button>
             )}
           </div>
         )}
       </div>
 
+      {(view === 'kanban' || view === 'list') && (
+        <div className="flex items-center gap-2 px-4 pt-3 sm:px-8">
+          <span className="text-[13px] font-semibold text-arang-muted">Mode:</span>
+          <div className="inline-flex rounded-lg border border-line bg-canvas p-0.5">
+            <a href={href.dashboard(p.id, 'kanban')} className={`rounded-md px-3 py-1.5 text-[13px] font-semibold ${view === 'kanban' ? 'bg-white text-brand-ink shadow-sm' : 'text-arang-muted hover:text-arang'}`}>Papan</a>
+            <a href={href.dashboard(p.id, 'list')} className={`rounded-md px-3 py-1.5 text-[13px] font-semibold ${view === 'list' ? 'bg-white text-brand-ink shadow-sm' : 'text-arang-muted hover:text-arang'}`}>Daftar</a>
+          </div>
+        </div>
+      )}
       {view === 'kanban' && <Kanban tasks={list} projectId={p.id} />}
       {view === 'list' && <ListView tasks={list} projectId={p.id} />}
       {view === 'kalender' && <Calendar tasks={list} />}
@@ -652,3 +697,7 @@ export const ProjectPage: React.FC<{ projectId: string; view: ProjectView }> = (
 };
 
 export { StatusPill };
+
+// Alias kompatibilitas.
+export const ProjectPage = ProjectWorkspace;
+

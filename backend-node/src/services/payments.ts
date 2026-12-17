@@ -76,6 +76,10 @@ export async function approvePayment(id: bigint, reviewerId: bigint, note?: stri
     if (claimed.count !== 1) {
       return { ok: false as const, code: 409 as const, message: pay.status === 'paid' ? 'Pembayaran ini sudah disetujui.' : 'Pembayaran ini sudah ditolak dan tidak bisa disetujui. Minta pembeli membuat tagihan baru.' };
     }
+    await tx.payment_proofs.updateMany({
+      where: { order_id: id },
+      data: { verified_by: reviewerId, verified_at: now, rejection_reason: null },
+    });
 
     const meta = metaOf(pay);
     const ws = await tx.workspaces.findUnique({
@@ -110,6 +114,12 @@ export async function rejectPayment(id: bigint, reviewerId: bigint, note: string
     where: { id, kind: 'plan', status: { in: ['pending', 'submitted'] } },
     data: { status: 'rejected', reviewed_by: reviewerId, reviewed_at: now, review_note: note.slice(0, 500) },
   });
+  if (claimed.count === 1) {
+    await prisma.payment_proofs.updateMany({
+      where: { order_id: id },
+      data: { verified_by: reviewerId, verified_at: now, rejection_reason: note.slice(0, 1000) },
+    });
+  }
   const pay = await prisma.payments.findUnique({ where: { id } });
   if (!pay || pay.kind !== 'plan') return { ok: false, code: 404, message: 'Pembayaran tidak ditemukan.' };
   if (claimed.count !== 1) return { ok: false, code: 409, message: pay.status === 'paid' ? 'Pembayaran ini sudah disetujui.' : 'Pembayaran ini sudah ditolak.' };

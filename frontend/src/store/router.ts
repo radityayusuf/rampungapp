@@ -22,10 +22,15 @@ export function parseHash(hash: string): Route {
       return { page: 'tugas-saya' };
     case 'inbox':
       return { page: 'inbox' };
-    case 'dashboard':
-      return { page: 'dashboard' };
+    case 'dashboard': {
+      const view = VIEWS.includes((b ? c : b) as ProjectView) ? ((b ? c : b) as ProjectView) : undefined;
+      // Mendukung #/dashboard, #/dashboard/:projectId, #/dashboard/:projectId/:view
+      if (b && VIEWS.includes(b as ProjectView)) return { page: 'dashboard', view: b as ProjectView };
+      return { page: 'dashboard', projectId: b || undefined, view: VIEWS.includes(c as ProjectView) ? (c as ProjectView) : undefined };
+    }
     case 'proyek':
-      return { page: 'proyek', projectId: b ?? '', view: VIEWS.includes(c as ProjectView) ? (c as ProjectView) : 'kanban' };
+      // Kompatibilitas: URL proyek lama diarahkan ke dashboard proyek yang sama.
+      return { page: 'dashboard', projectId: b || undefined, view: VIEWS.includes(c as ProjectView) ? (c as ProjectView) : 'kanban' };
     case 'tugas':
       return { page: 'tugas', taskId: b ?? '' };
     case 'time':
@@ -38,6 +43,14 @@ export function parseHash(hash: string): Route {
       return { page: 'sdm' };
     case 'pengaturan':
       return { page: 'pengaturan' };
+    case 'anggota':
+      return { page: 'anggota' };
+    case 'otomasi':
+      return { page: 'otomasi' };
+    case 'space':
+      return { page: 'space' };
+    case 'template':
+      return { page: 'template' };
     case 'integrasi':
       return { page: 'integrasi' };
     case 'admin':
@@ -67,14 +80,20 @@ export const href = {
   beranda: '#/beranda',
   tugasSaya: '#/tugas-saya',
   inbox: '#/inbox',
-  dashboard: '#/dashboard',
-  proyek: (id: string, view: ProjectView = 'kanban') => `#/proyek/${id}/${view}`,
+  dashboard: (projectId?: string, view: ProjectView = 'kanban') =>
+    projectId ? `#/dashboard/${projectId}/${view}` : '#/dashboard',
+  // Kompatibilitas: tautan lama proyek sekarang menuju dashboard.
+  proyek: (id: string, view: ProjectView = 'kanban') => `#/dashboard/${id}/${view}`,
   tugas: (id: string) => `#/tugas/${id}`,
   time: '#/time',
   crm: (tab: 'pipeline' | 'klien' | 'portal' = 'pipeline') => `#/crm/${tab}`,
   keuangan: '#/keuangan',
   sdm: '#/sdm',
   pengaturan: '#/pengaturan',
+  anggota: '#/anggota',
+  otomasi: '#/otomasi',
+  space: '#/space',
+  template: '#/template',
   integrasi: '#/integrasi',
   admin: (section: AdminSection = 'ringkasan') => (section === 'ringkasan' ? '#/admin' : `#/admin/${section}`),
   gabung: (t: string) => `#/gabung/${t}`,

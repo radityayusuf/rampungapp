@@ -2,17 +2,24 @@ import React, { useState } from 'react';
 import { Download, FolderPlus } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { href } from '../store/router';
-import type { Task } from '../types';
+import type { ProjectView, Task } from '../types';
 import { Avatar, Empty, PageHeader, Pill, Progress, Segmented, Stat } from '../components/ui';
 import { UnderlineTabs, WorkItemRow, recentlyViewed } from '../components/WorkItem';
 import { NotificationItem } from '../components/NotificationPanel';
 import { STATUS } from '../lib/meta';
 import { Burndown } from '../components/Burndown';
 import { diffDays, fmtDate, fmtDayDate, fmtDueShort, fmtFullDay, greeting, isOverdue, pct, timeAgo, todayISO } from '../lib/format';
+import { ProjectWorkspace } from './ProjectPage';
+import { Select } from '../components/Select';
 
 const shell = 'flex flex-col gap-6 px-4 py-6 sm:px-8';
 
-export const DashboardPage: React.FC = () => {
+export const DashboardPage: React.FC<{ projectId?: string; view?: ProjectView }> = ({ projectId, view }) => {
+  if (projectId) return <ProjectWorkspace projectId={projectId} view={view ?? 'kanban'} />;
+  return <DashboardOverview />;
+};
+
+const DashboardOverview: React.FC = () => {
   const { tasks, projects, users, activities, timeEntries, me, user, workspace } = useApp();
   const [period, setPeriod] = useState('week');
   const [bdProject, setBdProject] = useState('');
@@ -56,7 +63,7 @@ export const DashboardPage: React.FC = () => {
             const ts = tasks.filter((t) => t.projectId === p.id);
             const v = pct(ts.filter((t) => t.status === 'done').length, ts.length);
             return (
-              <a key={p.id} href={href.proyek(p.id)} className="flex flex-col gap-2" style={{ color: '#1F2933' }}>
+              <a key={p.id} href={href.dashboard(p.id)} className="flex flex-col gap-2" style={{ color: '#1F2933' }}>
                 <div className="flex justify-between gap-3 text-sm"><span className="font-semibold">{p.shortName}</span><span className="shrink-0 text-arang-muted">{v}% · tenggat {fmtDate(p.dueDate)}</span></div>
                 <Progress value={v} h={8} color={v >= 50 ? '#0F9D8A' : '#F2B33D'} />
               </a>
@@ -82,7 +89,7 @@ export const DashboardPage: React.FC = () => {
         return (
           <section className="card flex flex-col gap-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="card-title">Burndown proyek</h2>
-              <div><label htmlFor="bd-p" className="sr-only">Proyek</label><select id="bd-p" className="input input-sm w-auto max-w-full" value={bp.id} onChange={(e) => setBdProject(e.target.value)}>{activeProjects.map((p) => <option key={p.id} value={p.id}>{p.shortName}</option>)}</select></div></div>
+              <div><label htmlFor="bd-p" className="sr-only">Proyek</label><Select id="bd-p" className="input input-sm w-auto max-w-full" value={bp.id} onChange={(e) => setBdProject(e.target.value)}>{activeProjects.map((p) => <option key={p.id} value={p.id}>{p.shortName}</option>)}</Select></div></div>
             <Burndown tasks={tasks.filter((t) => t.projectId === bp.id)} project={bp} />
           </section>
         );
@@ -173,76 +180,7 @@ export const MyTasksPage: React.FC = () => {
   );
 };
 
-export const HomePage: React.FC = () => {
-  const { projects, tasks, me, setModal, activities, taskKey } = useApp();
-  const [tab, setTab] = useState('assigned');
-  const assigned = tasks.filter((t) => t.assigneeId === me.id && t.status !== 'done').sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-
-  // "Dikerjakan": tiket yang terakhir Anda ubah/komentari/buat (dari log aktivitas server).
-  const worked = new Map<string, string>();
-  for (const a of activities) if (a.userId === me.id && a.taskId && !worked.has(a.taskId)) worked.set(a.taskId, a.createdAt);
-  for (const t of tasks) if (t.createdBy === me.id && !worked.has(t.id)) worked.set(t.id, t.createdAt);
-  const workedRows = [...worked.entries()].map(([id, at]) => ({ t: tasks.find((x) => x.id === id), at })).filter((r): r is { t: Task; at: string } => !!r.t).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30);
-
-  const viewedRows = recentlyViewed().map((r) => ({ t: tasks.find((x) => x.id === r.id), at: r.at })).filter((r): r is { t: Task; at: string } => !!r.t);
-  const recent = [...projects].reverse().filter((p) => p.status !== 'completed').slice(0, 4); // yang terbaru dibuat lebih dulu
-  const count = (n: number) => <span className="rounded-full bg-line-soft px-1.5 text-[11px] font-bold text-arang-muted">{n}</span>;
-
-  return (
-    <div className={shell}>
-      <PageHeader eyebrow={`${greeting()}, ${me.shortName}`} title="Untuk Anda">
-        <button type="button" className="btn btn-outline" onClick={() => setModal('project')}><FolderPlus size={15} />Proyek baru</button>
-      </PageHeader>
-
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <h2 className="m-0 text-[15px] font-bold">Proyek terbaru</h2>
-          <a href={href.dashboard} className="text-[13px] font-semibold">Lihat semua proyek</a>
-        </div>
-        {recent.length ? (
-          <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(240px,1fr))' }}>
-            {recent.map((p) => {
-              const ts = tasks.filter((t) => t.projectId === p.id);
-              const myOpen = ts.filter((t) => t.assigneeId === me.id && t.status !== 'done').length;
-              const doneN = ts.filter((t) => t.status === 'done').length;
-              const prefix = taskKey(ts[0]?.id ?? '').split('-')[0];
-              return (
-                <div key={p.id} className="card flex flex-col overflow-hidden transition-shadow hover:shadow-lift">
-                  <span aria-hidden="true" className="h-1.5" style={{ background: 'linear-gradient(90deg,#0F9D8A,#F2B33D)' }} />
-                  <div className="flex flex-col gap-3 p-4">
-                    <a href={href.proyek(p.id)} className="flex items-center gap-3" style={{ color: '#1F2933' }}>
-                      <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-extrabold text-white" style={{ background: 'linear-gradient(135deg,#0F9D8A,#0B5F54)' }}>{p.name.trim().charAt(0).toUpperCase()}</span>
-                      <span className="min-w-0 leading-tight"><span className="block truncate text-[14.5px] font-bold">{p.name}</span><span className="block text-xs text-arang-muted">Proyek{prefix && prefix !== 'TGS' ? ` · ${prefix}` : ''}</span></span>
-                    </a>
-                    <div className="flex flex-col gap-1 text-[13px]">
-                      <span className="text-[11px] font-bold uppercase tracking-wide text-arang-muted">Tautan cepat</span>
-                      <a href={href.proyek(p.id, 'list')} className="flex justify-between" style={{ color: '#3D4750' }}><span>Tugas terbuka saya</span>{count(myOpen)}</a>
-                      <a href={href.proyek(p.id, 'list')} className="flex justify-between" style={{ color: '#3D4750' }}><span>Tugas rampung</span>{count(doneN)}</a>
-                    </div>
-                    <div className="flex items-center gap-2"><div className="flex-1"><Progress value={pct(doneN, ts.length)} h={5} /></div><span className="text-[11.5px] font-semibold text-arang-muted">{pct(doneN, ts.length)}%</span></div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="card"><Empty title="Belum ada proyek" text="Buat proyek pertama untuk mulai mengatur pekerjaan tim."><button type="button" className="btn btn-primary mt-2" onClick={() => setModal('project')}>Mulai proyek pertama</button></Empty></div>
-        )}
-      </section>
-
-      <section className="flex flex-col gap-4">
-        <UnderlineTabs label="Pekerjaan Anda" value={tab} onChange={setTab} options={[
-          { value: 'worked', label: 'Dikerjakan' },
-          { value: 'viewed', label: 'Dilihat' },
-          { value: 'assigned', label: <>Ditugaskan ke saya {count(assigned.length)}</> },
-        ]} />
-        {tab === 'assigned' && <WorkList checkable sections={[{ title: '', items: assigned.map((t) => ({ t })) }]} empty={<Empty title="Tidak ada tugas terbuka" text="Tugas yang ditugaskan kepada Anda akan muncul di sini." />} />}
-        {tab === 'worked' && <WorkList sections={byWhen(workedRows, 'diperbarui')} empty={<Empty title="Belum ada pekerjaan" text="Tugas yang Anda buat, ubah, atau komentari akan muncul di sini." />} />}
-        {tab === 'viewed' && <WorkList sections={byWhen(viewedRows, 'dilihat')} empty={<Empty title="Belum ada yang dilihat" text="Tiket yang Anda buka akan muncul di sini (tersimpan di peramban ini)." />} />}
-      </section>
-    </div>
-  );
-};
+export const HomePage: React.FC = () => <DashboardOverview />;
 
 export const InboxPage: React.FC = () => {
   const { notifications, me, markAllRead } = useApp();

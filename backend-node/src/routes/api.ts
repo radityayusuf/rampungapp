@@ -13,6 +13,14 @@ import * as integrationsCtrl from '../controllers/integrations';
 import * as systemCtrl from '../controllers/system';
 import * as billingCtrl from '../controllers/billing';
 import * as adminPayCtrl from '../controllers/adminPayments';
+import * as employeesCtrl from '../controllers/employees';
+import * as labelsCtrl from '../controllers/labels';
+import * as budgetsCtrl from '../controllers/budgets';
+import * as projectTemplatesCtrl from '../controllers/projectTemplates';
+import * as webhooksCtrl from '../controllers/webhooks';
+import * as projectViewsCtrl from '../controllers/projectViews';
+import * as integrationLogsCtrl from '../controllers/integrationLogs';
+import * as invoiceRemindersCtrl from '../controllers/invoiceReminders';
 import { publicCatalog } from '../services/planConfig';
 import { authIpLimiter, loginAccountLimiter, publicReadLimiter, userLimiter } from '../rateLimit';
 
@@ -104,6 +112,50 @@ apiRouter.get('/tokens', wrap(teamCtrl.tokens));
 apiRouter.post('/tokens', wrap(teamCtrl.createToken));
 apiRouter.delete('/tokens/:id', wrap(teamCtrl.deleteToken));
 
+// Karyawan (SDM)
+apiRouter.get('/employees', wrap(employeesCtrl.list));
+apiRouter.post('/employees', wrap(employeesCtrl.create));
+apiRouter.post('/employees/import', wrap(employeesCtrl.importMembers));
+apiRouter.patch('/employees/:id', wrap(employeesCtrl.update));
+apiRouter.delete('/employees/:id', wrap(employeesCtrl.remove));
+
+// Label tugas
+apiRouter.get('/labels', wrap(labelsCtrl.list));
+apiRouter.post('/labels', wrap(labelsCtrl.create));
+apiRouter.patch('/labels/:id', wrap(labelsCtrl.update));
+apiRouter.delete('/labels/:id', wrap(labelsCtrl.remove));
+
+// Anggaran periode
+apiRouter.get('/budgets', wrap(budgetsCtrl.list));
+apiRouter.post('/budgets', wrap(budgetsCtrl.create));
+apiRouter.patch('/budgets/:id', wrap(budgetsCtrl.update));
+apiRouter.delete('/budgets/:id', wrap(budgetsCtrl.remove));
+
+// Template proyek
+apiRouter.get('/project-templates', wrap(projectTemplatesCtrl.list));
+apiRouter.post('/project-templates', wrap(projectTemplatesCtrl.create));
+apiRouter.patch('/project-templates/:id', wrap(projectTemplatesCtrl.update));
+apiRouter.delete('/project-templates/:id', wrap(projectTemplatesCtrl.remove));
+
+// Webhook endpoint & riwayat pengiriman
+apiRouter.get('/projects/:id/views', wrap(projectViewsCtrl.list));
+apiRouter.post('/projects/:id/views', wrap(projectViewsCtrl.remember));
+apiRouter.delete('/projects/:id/views/:viewId', wrap(projectViewsCtrl.remove));
+
+apiRouter.get('/webhooks', wrap(webhooksCtrl.list));
+apiRouter.post('/webhooks', wrap(webhooksCtrl.create));
+apiRouter.patch('/webhooks/:id', wrap(webhooksCtrl.update));
+apiRouter.delete('/webhooks/:id', wrap(webhooksCtrl.remove));
+apiRouter.post('/webhooks/:id/test', userLimiter(20), wrap(webhooksCtrl.test));
+apiRouter.get('/webhooks/:id/deliveries', wrap(webhooksCtrl.deliveries));
+
+// Log integrasi workspace
+apiRouter.get('/integration-logs', wrap(integrationLogsCtrl.list));
+
+// Riwayat pengingat invoice
+apiRouter.get('/invoices/:id/reminders', wrap(invoiceRemindersCtrl.list));
+apiRouter.post('/invoices/:id/reminders', userLimiter(20), wrap(invoiceRemindersCtrl.send));
+
 // Unggah Berkas
 apiRouter.post('/upload', uploadsCtrl.uploadMiddleware.single('file'), wrap(uploadsCtrl.uploadFile));
 
@@ -132,6 +184,7 @@ apiRouter.patch('/system/users/:id/role', wrap(systemCtrl.updateSystemUserRole))
 apiRouter.patch('/system/workspaces/:id/plan', wrap(systemCtrl.setWorkspacePlan));
 apiRouter.post('/system/demo-cleanup', userLimiter(10), wrap(systemCtrl.demoCleanup));
 apiRouter.get('/system/plans', wrap(adminPayCtrl.getPlans));
+apiRouter.get('/system/plans/history', wrap(adminPayCtrl.getPlanHistory));
 apiRouter.put('/system/plans', wrap(adminPayCtrl.putPlans));
 apiRouter.get('/system/payment-settings', wrap(adminPayCtrl.getSettings));
 apiRouter.put('/system/payment-settings', wrap(adminPayCtrl.putSettings));

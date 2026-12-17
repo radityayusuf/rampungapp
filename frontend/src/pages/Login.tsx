@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { go, href } from '../store/router';
 import { Logo } from '../components/ui';
@@ -24,6 +25,7 @@ export const Login: React.FC<{ mode: 'masuk' | 'daftar'; invite?: string }> = ({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [pw, setPw] = useState('');
+  const [showPw, setShowPw] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [inv, setInv] = useState<{ email: string; workspace_name: string; has_account: boolean } | null>(null);
@@ -90,7 +92,9 @@ export const Login: React.FC<{ mode: 'masuk' | 'daftar'; invite?: string }> = ({
               notify('Berhasil masuk dengan akun Google!', undefined, 'success');
               go(u.is_superadmin ? href.admin() : href.beranda);
             } catch (ex) {
-              setErr(ex instanceof Error ? ex.message : 'Gagal autentikasi Google.');
+              const msg = ex instanceof Error ? ex.message : 'Gagal autentikasi Google.';
+              setErr(msg);
+              notify('Gagal masuk dengan Google', msg, 'error');
             } finally {
               setBusy(false);
             }
@@ -154,15 +158,13 @@ export const Login: React.FC<{ mode: 'masuk' | 'daftar'; invite?: string }> = ({
     setBusy(true);
     try {
       const u = signup ? await registerServer(name.trim(), email, pw, invite) : await loginServer(email, pw);
-      if (joinExisting) {
-        await acceptInvite(invite!);
-        go(href.beranda);
-        return;
-      }
+      notify(signup ? 'Akun berhasil dibuat' : 'Berhasil masuk', `Selamat datang, ${u.name || email}!`, 'success');
       // Superadmin langsung ke panelnya; pengguna lain ke workspace.
       go(u.is_superadmin && !invite ? href.admin() : href.beranda);
     } catch (ex) {
-      setErr(ex instanceof Error ? ex.message : 'Terjadi kesalahan.');
+      const msg = ex instanceof Error ? ex.message : 'Terjadi kesalahan.';
+      setErr(msg);
+      notify(signup ? 'Gagal membuat akun' : 'Gagal masuk', msg, 'error');
     } finally {
       setBusy(false);
     }
@@ -288,7 +290,19 @@ export const Login: React.FC<{ mode: 'masuk' | 'daftar'; invite?: string }> = ({
                   <label htmlFor="sandi" className="field-label">Kata sandi</label>
                   {!signup && <a href={href.lupa} className="text-[13px] font-semibold">Lupa kata sandi?</a>}
                 </div>
-                <input id="sandi" type="password" autoComplete={signup ? 'new-password' : 'current-password'} className="input h-11" placeholder={signup ? 'Minimal 8 karakter, huruf dan angka' : '••••••••'} value={pw} onChange={(e) => setPw(e.target.value)} />
+                <div className="relative">
+                  <input id="sandi" type={showPw ? 'text' : 'password'} autoComplete={signup ? 'new-password' : 'current-password'} className="input h-11 pr-11" placeholder={signup ? 'Minimal 8 karakter, huruf dan angka' : '••••••••'} value={pw} onChange={(e) => setPw(e.target.value)} />
+                  <button
+                    type="button"
+                    onClick={() => setShowPw((v) => !v)}
+                    aria-label={showPw ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                    aria-pressed={showPw}
+                    title={showPw ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                    className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-arang-muted transition-colors hover:bg-canvas hover:text-arang"
+                  >
+                    {showPw ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                </div>
               </div>
               {err && <span role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-[13.5px] font-semibold text-danger">{err}</span>}
               <button type="submit" disabled={busy || (!!invite && !inv)} className="btn btn-primary mt-1 h-11 w-full text-[15px]">

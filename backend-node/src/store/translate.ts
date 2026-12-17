@@ -424,7 +424,6 @@ export async function loadCollections(wsId: bigint): Promise<{ collections: Reco
     status: p.status,
     docsContent: p.docs_content ?? '',
     memberIds: membersByProject.get(String(p.id)) ?? [],
-    ...(p.owner_id ? { ownerId: `u${p.owner_id}` } : {}),
     clientPortalEnabled: !!p.client_portal_enabled,
     ...(p.portal_token ? { portalToken: p.portal_token } : {}),
   }));
@@ -594,12 +593,11 @@ async function resolveRid(tx: Tx, model: 'project' | 'task' | 'client' | 'space'
   return row?.id ?? null;
 }
 
-async function syncProjectMembers(tx: Tx, projectId: bigint, memberIds: unknown, wsId: bigint) {
-  const wanted = [...new Set(arr(memberIds).map((m) => numericId(m)).filter((x): x is bigint => !!x))];
-  const inWs = new Set((await tx.workspace_members.findMany({ where: { workspace_id: wsId, user_id: { in: wanted } }, select: { user_id: true } })).map((m) => m.user_id));
+async function syncProjectMembers(tx: Tx, projectId: bigint, memberIds: unknown) {
   await tx.project_members.deleteMany({ where: { project_id: projectId } });
-  for (const uid of wanted) {
-    if (inWs.has(uid)) await tx.project_members.create({ data: { project_id: projectId, user_id: uid } }).catch(() => undefined);
+  for (const mid of arr(memberIds)) {
+    const uid = numericId(mid);
+    if (uid) await tx.project_members.create({ data: { project_id: projectId, user_id: uid } }).catch(() => undefined);
   }
 }
 
@@ -627,6 +625,16 @@ async function syncTaskAttachments(tx: Tx, wsId: bigint, taskId: bigint, attachm
   const linked = await tx.uploads.findMany({ where: { workspace_id: wsId, task_id: taskId }, select: { id: true, stored_name: true } });
   const removeIds = linked.filter((u) => !keep.has(u.stored_name)).map((u) => u.id);
   if (removeIds.length) await tx.uploads.updateMany({ where: { id: { in: removeIds } }, data: { task_id: null } });
+}
+
+/** Samakan pivot label dengan teks label pada tugas (kontrak sync tetap teks tunggal). */
+async function syncTaskLabelPivot(tx: Tx, wsId: bigint, taskId: bigint, labelName: unknown) {
+  await tx.task_label_pivot.deleteMany({ where: { task_id: taskId } });
+  const name = typeof labelName === 'string' ? labelName.trim().slice(0, 80) : '';
+  if (!name) return;
+  let label = await tx.task_labels.findFirst({ where: { workspace_id: wsId, name } });
+  if (!label) label = await tx.task_labels.create({ data: { workspace_id: wsId, name } });
+  await tx.task_label_pivot.create({ data: { task_id: taskId, label_id: label.id } }).catch(() => undefined);
 }
 
 async function syncSubtasks(tx: Tx, wsId: bigint, parent: any, subtasks: unknown, projectId: bigint | null) {
@@ -743,8 +751,12 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
         portal_token: data.portalToken !== undefined ? str(data.portalToken) : found?.portal_token ?? null,
         client_portal_enabled: data.clientPortalEnabled !== undefined ? bool(data.clientPortalEnabled) : found?.client_portal_enabled ?? false,
       };
-      const row = found ? await tx.projects.update({ where: { id: found.id }, data: vals }) : await tx.projects.create({ data: { ...vals, owner_id: uid } });
-      if (data.memberIds !== undefined) await syncProjectMembers(tx, row.id, data.memberIds, wsId);
+      const row = found ? await tx.projects.update({ where: { id: found.id }, data: vals }) : await tx.projects.create({ data: vals });
+      if (!found) {
+        // Proyek baru selalu mulai dari tampilan papan; tampilan terakhir disimpan di project_views.
+        await tx.project_views.create({ data: { project_id: row.id, type: 'kanban', position: 0 } }).catch(() => undefined);
+      }
+      if (data.memberIds !== undefined) await syncProjectMembers(tx, row.id, data.memberIds);
       return;
     }
     case 'tasks': {
@@ -765,6 +777,7 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
         completed_at: isoTime(data.completedAt) ? new Date(isoTime(data.completedAt)!) : null,
       };
       const row = found ? await tx.tasks.update({ where: { id: found.id }, data: vals }) : await tx.tasks.create({ data: vals });
+      await syncTaskLabelPivot(tx, wsId, row.id, vals.label);
       // watchers
       await tx.task_watchers.deleteMany({ where: { task_id: row.id } });
       for (const w of arr(data.watcherIds)) {
@@ -787,9 +800,28 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
       if (remove) { await tx.task_comments.deleteMany({ where }); return; }
       const found = await tx.task_comments.findFirst({ where });
       const taskId = (await resolveRid(tx, 'task', data.taskId)) ?? found?.task_id ?? null;
-      const vals = { workspace_id: wsId, task_id: taskId, user_id: (await resolveUser(data.userId)) ?? uid ?? 0n, body: str(data.content) ?? '', rid };
-      if (found) await tx.task_comments.update({ where: { id: found.id }, data: vals });
-      else await tx.task_comments.create({ data: vals });
+      const authorId = (await resolveUser(data.userId)) ?? uid ?? 0n;
+      const vals = { workspace_id: wsId, task_id: taskId, user_id: authorId, body: str(data.content) ?? '', rid };
+      const row = found ? await tx.task_comments.update({ where: { id: found.id }, data: vals }) : await tx.task_comments.create({ data: vals });
+      // Mention dicatat relasional mengikuti aturan yang sama seperti frontend (@namaDepan).
+      await tx.comment_mentions.deleteMany({ where: { comment_id: row.id } });
+      const bodyText = vals.body;
+      if (bodyText.includes('@')) {
+        const members = await tx.workspace_members.findMany({
+          where: { workspace_id: wsId },
+          select: { user_id: true, user: { select: { name: true } } },
+        });
+        const lower = bodyText.toLowerCase();
+        const ids = members
+          .filter((m) => m.user_id !== authorId && lower.includes('@' + m.user.name.trim().split(/\s+/)[0].toLowerCase()))
+          .map((m) => m.user_id);
+        if (ids.length) {
+          await tx.comment_mentions.createMany({
+            data: ids.map((user_id) => ({ comment_id: row.id, mentioned_user_id: user_id })),
+            skipDuplicates: true,
+          }).catch(() => undefined);
+        }
+      }
       return;
     }
     case 'activities': {
@@ -926,7 +958,10 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
       const found = await tx.leave_requests.findFirst({ where });
       const userId = (await resolveUser(data.userId)) ?? uid ?? 0n;
       let employee = await tx.employees.findFirst({ where: { workspace_id: wsId, user_id: userId } });
-      if (!employee) employee = await tx.employees.create({ data: { workspace_id: wsId, user_id: userId, name: `Karyawan ${userId}` } });
+      if (!employee) {
+        const empUser = userId ? await tx.users.findUnique({ where: { id: userId }, select: { name: true } }) : null;
+        employee = await tx.employees.create({ data: { workspace_id: wsId, user_id: userId, name: empUser?.name?.slice(0, 150) || `Karyawan ${userId}` } });
+      }
       const vals = {
         workspace_id: wsId, rid, employee_id: employee.id, user_id: userId,
         type: str(data.type) || 'tahunan', start_date: str(data.startDate) || new Date().toISOString().slice(0, 10),

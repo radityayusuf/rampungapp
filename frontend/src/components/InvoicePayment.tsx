@@ -4,6 +4,7 @@ import { useApp } from '../store/AppContext';
 import type { Invoice } from '../types';
 import { fmtDate, rupiah } from '../lib/format';
 
+import { confirmDialog } from './Confirm';
 /**
  * Status pembayaran satu invoice. Pembayaran klien masuk langsung ke rekening/kas pemilik workspace,
  * jadi pelunasan dikonfirmasi manual oleh pemilik/admin setelah dana benar-benar diterima.
@@ -21,8 +22,8 @@ export const InvoicePayment: React.FC<{ invoice: Invoice; total: number }> = ({ 
     );
   }
 
-  const confirm = () => {
-    if (window.confirm(`Tandai ${invoice.number} (${rupiah(total)}) sebagai LUNAS?\n\nGunakan ini hanya setelah Anda benar-benar menerima pembayaran (transfer bank, QRIS toko Anda, atau tunai).`)) markInvoicePaid(invoice.id);
+  const confirm = async () => {
+    if (await confirmDialog(`Tandai ${invoice.number} (${rupiah(total)}) sebagai LUNAS?\n\nGunakan ini hanya setelah Anda benar-benar menerima pembayaran (transfer bank, QRIS toko Anda, atau tunai).`)) markInvoicePaid(invoice.id);
   };
 
   return (

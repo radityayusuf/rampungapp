@@ -6,9 +6,11 @@ import { API_BASE } from '../lib/api';
 import type { Priority, TaskStatus } from '../types';
 import { Avatar, Empty, IssueTypeIcon, PriorityIcon, Progress } from '../components/ui';
 import { rememberViewed } from '../components/WorkItem';
-import { LABELS, PRIORITY, STATUS, STATUS_ORDER } from '../lib/meta';
+import { PRIORITY, STATUS, STATUS_ORDER } from '../lib/meta';
 import { fmtClock, fmtDate, fmtDue, fmtDuration, isOverdue, pct, timeAgo } from '../lib/format';
+import { Select } from '../components/Select';
 
+import { confirmDialog } from '../components/Confirm';
 type Tab = 'all' | 'comments' | 'history' | 'worklog';
 
 /** Bagian panel kanan yang bisa dilipat, seperti panel "Details" di Jira. */
@@ -16,7 +18,7 @@ const Panel: React.FC<{ title: string; children: React.ReactNode; defaultOpen?: 
   const [open, setOpen] = useState(defaultOpen);
   return (
     <section className="card overflow-hidden">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full cursor-pointer items-center justify-between border-0 bg-white px-4 py-3 text-left text-[14px] font-bold text-arang hover:bg-canvas-subtle">
+      <button type="button" aria-expanded={open} onClick={async () => setOpen(!open)} className="flex w-full cursor-pointer items-center justify-between border-0 bg-white px-4 py-3 text-left text-[14px] font-bold text-arang hover:bg-canvas-subtle">
         {title}
         <ChevronDown size={16} className="text-arang-muted transition-transform" style={{ transform: open ? 'rotate(180deg)' : 'none' }} />
       </button>
@@ -46,7 +48,7 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
   const {
     tasks, projects, comments, activities, timeEntries, users, user, me,
     updateTask, canDeleteTask, deleteTask, moveTask, toggleSubtask, addSubtask, deleteSubtask, addComment, deleteAttachment, uploadAttachment,
-    timer, timerSeconds, startTimer, stopTimer, workspace, notify, taskKey,
+    timer, timerSeconds, startTimer, stopTimer, workspace, notify, taskKey, mode,
   } = useApp();
 
   const [msg, setMsg] = useState('');
@@ -63,7 +65,7 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
 
   useEffect(() => {
     if (!menu) return;
-    const close = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); };
+    const close = async (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); };
     document.addEventListener('mousedown', close);
     return () => document.removeEventListener('mousedown', close);
   }, [menu]);
@@ -104,9 +106,9 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
     updateTask(t.id, { watcherIds: watching ? t.watcherIds.filter((x) => x !== me.id) : [...t.watcherIds, me.id] });
     notify(watching ? 'Berhenti mengamati' : 'Anda mengamati tiket ini', key, 'success');
   };
-  const remove = () => {
-    if (window.confirm(`Hapus tiket "${key}: ${t.title}"?`) && deleteTask(t.id)) {
-      go(p ? href.proyek(p.id) : href.beranda);
+  const remove = async () => {
+    if (await confirmDialog(`Hapus tiket "${key}: ${t.title}"?`) && deleteTask(t.id)) {
+      go(p ? href.dashboard(p.id) : href.beranda);
     }
   };
 
@@ -144,9 +146,9 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
       {/* Jejak halaman & aksi */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav aria-label="Jejak halaman" className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] text-arang-muted">
-          <a href={href.dashboard} style={{ color: '#5B6670' }} className="hover:underline">Proyek</a>
+          <a href={href.dashboard()} style={{ color: '#5B6670' }} className="hover:underline">Proyek</a>
           <span aria-hidden="true">/</span>
-          {p && <><a href={href.proyek(p.id)} style={{ color: '#5B6670' }} className="truncate hover:underline">{p.name}</a><span aria-hidden="true">/</span></>}
+          {p && <><a href={href.dashboard(p.id)} style={{ color: '#5B6670' }} className="truncate hover:underline">{p.name}</a><span aria-hidden="true">/</span></>}
           <button type="button" onClick={copyKey} title="Salin kunci tiket" className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent px-1 py-0.5 text-[13px] font-semibold text-arang hover:bg-line-soft">
             <IssueTypeIcon size={15} milestone={t.isMilestone} />{key}{copiedKey ? <Check size={12} className="text-brand" /> : <Copy size={11} className="text-arang-muted" />}
           </button>
@@ -156,13 +158,13 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
           <button type="button" onClick={toggleWatch} aria-pressed={watching} title={watching ? 'Berhenti mengamati' : 'Amati tiket ini'} className="btn btn-ghost btn-sm">
             {watching ? <EyeOff size={15} /> : <Eye size={15} />}<span className="tabular">{t.watcherIds.length}</span>
           </button>
-          <button type="button" title="Salin tautan" aria-label="Salin tautan" className="btn btn-ghost btn-sm" onClick={() => { navigator.clipboard?.writeText(window.location.href); notify('Tautan disalin', undefined, 'success'); }}><Link2 size={15} /></button>
+          <button type="button" title="Salin tautan" aria-label="Salin tautan" className="btn btn-ghost btn-sm" onClick={async () => { navigator.clipboard?.writeText(window.location.href); notify('Tautan disalin', undefined, 'success'); }}><Link2 size={15} /></button>
           <div ref={menuRef} className="relative">
-            <button type="button" aria-label="Aksi lainnya" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)} className="btn btn-ghost btn-sm"><MoreHorizontal size={16} /></button>
+            <button type="button" aria-label="Aksi lainnya" aria-haspopup="menu" aria-expanded={menu} onClick={async () => setMenu(!menu)} className="btn btn-ghost btn-sm"><MoreHorizontal size={16} /></button>
             {menu && (
               <div role="menu" className="absolute right-0 top-[calc(100%+4px)] z-30 w-52 rounded-xl border border-line bg-white p-1.5 shadow-pop">
-                <button type="button" role="menuitem" onClick={() => { setMenu(false); copyKey(); }} className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2.5 text-left text-[13.5px] hover:bg-canvas"><Copy size={14} />Salin kunci tiket</button>
-                {canDeleteTask(t) && <button type="button" role="menuitem" aria-label="Hapus tugas" onClick={() => { setMenu(false); remove(); }} className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2.5 text-left text-[13.5px] hover:bg-danger-soft" style={{ color: '#B42318' }}><Trash2 size={14} />Hapus tiket</button>}
+                <button type="button" role="menuitem" onClick={async () => { setMenu(false); copyKey(); }} className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2.5 text-left text-[13.5px] hover:bg-canvas"><Copy size={14} />Salin kunci tiket</button>
+                {canDeleteTask(t) && <button type="button" role="menuitem" aria-label="Hapus tugas" onClick={async () => { setMenu(false); remove(); }} className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2.5 text-left text-[13.5px] hover:bg-danger-soft" style={{ color: '#B42318' }}><Trash2 size={14} />Hapus tiket</button>}
               </div>
             )}
           </div>
@@ -181,22 +183,22 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
               className="-mx-2 w-[calc(100%+16px)] rounded-lg border border-transparent bg-transparent px-2 py-1 text-[24px] font-bold leading-tight tracking-[-0.3px] text-arang outline-none transition-colors hover:bg-white hover:border-line focus:border-brand-bright focus:bg-white"
             />
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => fileRef.current?.click()}><Paperclip size={14} />Lampirkan</button>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setAddingSub(true)}><Plus size={14} />Tambah subtask</button>
-              {t.assigneeId !== me.id && <button type="button" className="btn btn-outline btn-sm" onClick={() => { updateTask(t.id, { assigneeId: me.id }); notify('Ditugaskan ke Anda', t.title, 'success'); }}><UserCheck size={14} />Tugaskan ke saya</button>}
+              <button type="button" className="btn btn-outline btn-sm" onClick={async () => fileRef.current?.click()}><Paperclip size={14} />Lampirkan</button>
+              <button type="button" className="btn btn-outline btn-sm" onClick={async () => setAddingSub(true)}><Plus size={14} />Tambah subtask</button>
+              {t.assigneeId !== me.id && <button type="button" className="btn btn-outline btn-sm" onClick={async () => { updateTask(t.id, { assigneeId: me.id }); notify('Ditugaskan ke Anda', t.title, 'success'); }}><UserCheck size={14} />Tugaskan ke saya</button>}
             </div>
           </div>
 
           {/* Deskripsi */}
           <section className="flex flex-col gap-2">
-            <SectionTitle right={!editDesc && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditDesc(true)}>Ubah</button>}>Deskripsi</SectionTitle>
+            <SectionTitle right={!editDesc && <button type="button" className="btn btn-ghost btn-sm" onClick={async () => setEditDesc(true)}>Ubah</button>}>Deskripsi</SectionTitle>
             {editDesc ? (
               <div className="flex flex-col gap-2">
                 <textarea aria-label="Deskripsi" autoFocus className="input min-h-[140px]" value={t.description} onChange={(e) => updateTask(t.id, { description: e.target.value })} />
-                <div><button type="button" className="btn btn-primary btn-sm" onClick={() => setEditDesc(false)}>Selesai</button></div>
+                <div><button type="button" className="btn btn-primary btn-sm" onClick={async () => setEditDesc(false)}>Selesai</button></div>
               </div>
             ) : (
-              <button type="button" onClick={() => setEditDesc(true)} className="-mx-2 cursor-text rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-left text-[14.5px] leading-relaxed hover:border-line hover:bg-white">
+              <button type="button" onClick={async () => setEditDesc(true)} className="-mx-2 cursor-text rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-left text-[14.5px] leading-relaxed hover:border-line hover:bg-white">
                 {t.description ? <span className="whitespace-pre-wrap text-arang-body">{t.description}</span> : <span className="text-arang-faint">Tambahkan deskripsi…</span>}
               </button>
             )}
@@ -204,7 +206,7 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
 
           {/* Subtask */}
           <section className="flex flex-col gap-2.5">
-            <SectionTitle right={<button type="button" aria-label="Tambah subtask" className="btn btn-ghost btn-sm" onClick={() => setAddingSub(true)}><Plus size={15} /></button>}>Subtask</SectionTitle>
+            <SectionTitle right={<button type="button" aria-label="Tambah subtask" className="btn btn-ghost btn-sm" onClick={async () => setAddingSub(true)}><Plus size={15} /></button>}>Subtask</SectionTitle>
             {t.subtasks.length > 0 && (
               <div className="flex items-center gap-3"><div className="flex-1"><Progress value={pct(done, t.subtasks.length)} h={6} /></div><span className="shrink-0 text-xs font-semibold text-arang-muted">{pct(done, t.subtasks.length)}% selesai</span></div>
             )}
@@ -215,7 +217,7 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
                   <span className="flex-1" style={{ color: s.completed ? '#8A949B' : '#1F2933', textDecoration: s.completed ? 'line-through' : 'none' }}>{s.title}</span>
                   {s.assigneeId && <Avatar userId={s.assigneeId} size={22} />}
                   <span className="rounded-md px-1.5 py-[2px] text-[11px] font-bold" style={s.completed ? { background: '#E3F3F0', color: '#0B5F54' } : { background: '#ECEEEA', color: '#5B6670' }}>{s.completed ? 'SELESAI' : 'BELUM'}</span>
-                  <button type="button" aria-label={`Hapus subtask ${s.title}`} onClick={() => deleteSubtask(t.id, s.id)} className="btn-icon h-7 w-7 border-0 bg-transparent text-arang-muted opacity-0 hover:text-danger group-hover:opacity-100"><Trash2 size={13} /></button>
+                  <button type="button" aria-label={`Hapus subtask ${s.title}`} onClick={async () => { if (await confirmDialog(`Hapus subtask "${s.title}"?`)) deleteSubtask(t.id, s.id); }} className="btn-icon h-7 w-7 border-0 bg-transparent text-arang-muted opacity-0 hover:text-danger group-hover:opacity-100"><Trash2 size={13} /></button>
                 </div>
               ))}
               {(addingSub || t.subtasks.length === 0) && (
@@ -226,7 +228,7 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
                   <label htmlFor="sub" className="sr-only">Subtask baru</label>
                   <input id="sub" autoFocus={addingSub} className="input input-sm flex-1" placeholder="Apa yang perlu dikerjakan? (Enter untuk menambah)" value={sub} onChange={(e) => setSub(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setAddingSub(false)} />
                   <button type="submit" disabled={!sub.trim()} className="btn btn-primary btn-sm">Tambah</button>
-                  {addingSub && t.subtasks.length > 0 && <button type="button" aria-label="Batal" onClick={() => setAddingSub(false)} className="btn btn-ghost btn-sm"><X size={14} /></button>}
+                  {addingSub && t.subtasks.length > 0 && <button type="button" aria-label="Batal" onClick={async () => setAddingSub(false)} className="btn btn-ghost btn-sm"><X size={14} /></button>}
                 </form>
               )}
             </div>
@@ -234,10 +236,10 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
 
           {/* Lampiran */}
           <section className="flex flex-col gap-2.5">
-            <SectionTitle right={<button type="button" aria-label="Unggah lampiran" className="btn btn-ghost btn-sm" onClick={() => fileRef.current?.click()}><Plus size={15} /></button>}>Lampiran {t.attachments.length > 0 && <span className="text-arang-muted">({t.attachments.length})</span>}</SectionTitle>
+            <SectionTitle right={<button type="button" aria-label="Unggah lampiran" className="btn btn-ghost btn-sm" onClick={async () => fileRef.current?.click()}><Plus size={15} /></button>}>Lampiran {t.attachments.length > 0 && <span className="text-arang-muted">({t.attachments.length})</span>}</SectionTitle>
             <input ref={fileRef} type="file" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) { uploadAttachment(t.id, f); e.target.value = ''; } }} />
             {t.attachments.length === 0 ? (
-              <button type="button" onClick={() => fileRef.current?.click()} className="flex h-16 cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong bg-transparent text-[13px] text-arang-muted transition-colors hover:border-brand-bright hover:bg-white hover:text-brand">
+              <button type="button" onClick={async () => fileRef.current?.click()} className="flex h-16 cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong bg-transparent text-[13px] text-arang-muted transition-colors hover:border-brand-bright hover:bg-white hover:text-brand">
                 <Paperclip size={15} />Seret berkas ke sini atau klik untuk mengunggah
               </button>
             ) : (
@@ -249,7 +251,7 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
                       <div className="truncate text-[13px] font-semibold" title={a.name}>{a.name}</div>
                       <div className="flex items-center gap-2 text-[11.5px] text-arang-muted">{a.size}{a.url && <a href={a.url.startsWith('http') ? a.url : new URL(a.url, API_BASE).toString()} target="_blank" rel="noreferrer" className="font-semibold">Unduh</a>}</div>
                     </div>
-                    <button type="button" aria-label={`Hapus lampiran ${a.name}`} onClick={() => deleteAttachment(t.id, a.id)} className="btn-icon h-7 w-7 border-0 bg-transparent text-arang-muted opacity-0 hover:text-danger group-hover:opacity-100"><Trash2 size={13} /></button>
+                    <button type="button" aria-label={`Hapus lampiran ${a.name}`} onClick={async () => { if (await confirmDialog(`Hapus lampiran "${a.name}"?`)) deleteAttachment(t.id, a.id); }} className="btn-icon h-7 w-7 border-0 bg-transparent text-arang-muted opacity-0 hover:text-danger group-hover:opacity-100"><Trash2 size={13} /></button>
                   </div>
                 ))}
               </div>
@@ -269,16 +271,16 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
                     <a href={href.tugas(d.id)} className="min-w-0 flex-1 truncate" style={{ color: '#1F2933' }}>{d.title}</a>
                     <PriorityIcon priority={d.priority} />
                     <span className="rounded-md px-1.5 py-[2px] text-[11px] font-bold uppercase" style={{ background: STATUS[d.status].bg, color: STATUS[d.status].fg }}>{STATUS[d.status].label}</span>
-                    <button type="button" aria-label={`Lepas tautan ${taskKey(d.id)}`} onClick={() => updateTask(t.id, { dependencies: t.dependencies.filter((x) => x !== d.id) })} className="btn-icon h-7 w-7 border-0 bg-transparent text-arang-muted opacity-0 hover:text-danger group-hover:opacity-100"><X size={13} /></button>
+                    <button type="button" aria-label={`Lepas tautan ${taskKey(d.id)}`} onClick={async () => updateTask(t.id, { dependencies: t.dependencies.filter((x) => x !== d.id) })} className="btn-icon h-7 w-7 border-0 bg-transparent text-arang-muted opacity-0 hover:text-danger group-hover:opacity-100"><X size={13} /></button>
                   </div>
                 ))}
               </div>
             )}
             <label htmlFor="dep" className="sr-only">Tambah tiket terkait</label>
-            <select id="dep" className="input input-sm max-w-[420px]" value="" onChange={(e) => e.target.value && updateTask(t.id, { dependencies: [...t.dependencies, e.target.value] })}>
+            <Select id="dep" className="input input-sm max-w-[420px]" value="" onChange={(e) => e.target.value && updateTask(t.id, { dependencies: [...t.dependencies, e.target.value] })}>
               <option value="">+ Tautkan tiket yang harus selesai lebih dulu…</option>
               {tasks.filter((x) => x.projectId === t.projectId && x.id !== t.id && !t.dependencies.includes(x.id)).map((x) => <option key={x.id} value={x.id}>{taskKey(x.id)} · {x.title}</option>)}
-            </select>
+            </Select>
           </section>
 
           {/* Aktivitas */}
@@ -288,7 +290,7 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
               <span className="text-arang-muted">Tampilkan:</span>
               <div role="tablist" aria-label="Jenis aktivitas" className="flex flex-wrap gap-1">
                 {TABS.map((x) => (
-                  <button key={x.key} type="button" role="tab" aria-selected={tab === x.key} onClick={() => setTab(x.key)} className={`h-8 cursor-pointer rounded-md border px-2.5 font-semibold transition-colors ${tab === x.key ? 'border-brand-bright bg-brand-soft text-brand-ink' : 'border-transparent bg-transparent text-arang-body hover:bg-line-soft'}`}>{x.label}</button>
+                  <button key={x.key} type="button" role="tab" aria-selected={tab === x.key} onClick={async () => setTab(x.key)} className={`h-8 cursor-pointer rounded-md border px-2.5 font-semibold transition-colors ${tab === x.key ? 'border-brand-bright bg-brand-soft text-brand-ink' : 'border-transparent bg-transparent text-arang-body hover:bg-line-soft'}`}>{x.label}</button>
                 ))}
               </div>
             </div>
@@ -303,14 +305,14 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
                   {msg && (
                     <div className="flex flex-wrap items-center gap-2">
                       <button type="submit" className="btn btn-primary btn-sm">Simpan</button>
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setMsg('')}>Batal</button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={async () => setMsg('')}>Batal</button>
                       <span className="text-xs text-arang-muted">Ctrl + Enter untuk menyimpan</span>
                     </div>
                   )}
                   {users.length > 1 && (
                     <div className="flex flex-wrap items-center gap-1.5 text-xs text-arang-muted">
                       <span>Sebut:</span>
-                      {users.filter((u) => u.id !== me.id).map((u) => <button key={u.id} type="button" onClick={() => mention(u.shortName)} className="cursor-pointer rounded-full border border-line bg-white px-2 py-0.5 text-arang-body hover:bg-brand-soft">@{u.shortName}</button>)}
+                      {users.filter((u) => u.id !== me.id).map((u) => <button key={u.id} type="button" onClick={async () => mention(u.shortName)} className="cursor-pointer rounded-full border border-line bg-white px-2 py-0.5 text-arang-body hover:bg-brand-soft">@{u.shortName}</button>)}
                     </div>
                   )}
                 </div>
@@ -347,7 +349,7 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
           <div className="flex items-center gap-2">
             <label htmlFor="status-select" className="sr-only">Status</label>
             <div className="relative">
-              <select
+              <Select
                 id="status-select"
                 aria-label="Status"
                 value={t.status}
@@ -356,30 +358,25 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
                 style={{ background: st.bg, color: st.fg }}
               >
                 {STATUS_ORDER.map((s) => <option key={s} value={s}>{STATUS[s].label}</option>)}
-              </select>
+              </Select>
               <ChevronDown size={15} className="pointer-events-none absolute right-2.5 top-[11px]" style={{ color: st.fg }} />
             </div>
-            {t.status !== 'done' && <button type="button" className="btn btn-outline btn-sm" onClick={() => moveTask(t.id, 'done')}><Check size={14} />Tandai rampung</button>}
+            {t.status !== 'done' && <button type="button" className="btn btn-outline btn-sm" onClick={async () => moveTask(t.id, 'done')}><Check size={14} />Tandai rampung</button>}
           </div>
 
           <Panel title="Detail">
             <Field label="Penanggung jawab">
               <Avatar userId={t.assigneeId} size={24} />
-              <select aria-label="Penanggung jawab" className={ghost} value={t.assigneeId} onChange={(e) => updateTask(t.id, { assigneeId: e.target.value })}>
+              <Select aria-label="Penanggung jawab" className={ghost} value={t.assigneeId} onChange={(e) => updateTask(t.id, { assigneeId: e.target.value })}>
                 {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label="Pelapor"><Avatar userId={t.createdBy} size={24} /><span className="truncate px-1.5">{user(t.createdBy).name}</span></Field>
             <Field label="Prioritas">
               <PriorityIcon priority={t.priority} />
-              <select aria-label="Prioritas" className={ghost} value={t.priority} onChange={(e) => updateTask(t.id, { priority: e.target.value as Priority })}>
+              <Select aria-label="Prioritas" className={ghost} value={t.priority} onChange={(e) => updateTask(t.id, { priority: e.target.value as Priority })}>
                 {(Object.keys(PRIORITY) as Priority[]).map((x) => <option key={x} value={x}>{PRIORITY[x].label}</option>)}
-              </select>
-            </Field>
-            <Field label="Label">
-              <select aria-label="Label" className={ghost} value={t.label} onChange={(e) => updateTask(t.id, { label: e.target.value })}>
-                {Object.keys(LABELS).map((x) => <option key={x}>{x}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label="Tanggal mulai"><input aria-label="Tanggal mulai" type="date" className={ghost} value={t.startDate} onChange={(e) => e.target.value && updateTask(t.id, { startDate: e.target.value })} /></Field>
             <Field label="Tenggat">
@@ -394,7 +391,7 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
             <Field label="Pengamat">
               {t.watcherIds.length ? <span className="flex">{t.watcherIds.map((id, i) => <span key={id} style={{ marginLeft: i ? -6 : 0 }}><Avatar userId={id} size={24} ring /></span>)}</span> : <span className="px-1.5 text-arang-muted">Belum ada</span>}
             </Field>
-            <Field label="Proyek">{p ? <a href={href.proyek(p.id)} className="truncate px-1.5 font-semibold">{p.name}</a> : '–'}</Field>
+            <Field label="Proyek">{p ? <a href={href.dashboard(p.id)} className="truncate px-1.5 font-semibold">{p.name}</a> : '–'}</Field>
           </Panel>
 
           <Panel title="Pelacakan waktu">
@@ -404,7 +401,7 @@ export const TaskPage: React.FC<{ taskId: string }> = ({ taskId }) => {
                 <div className="flex justify-between text-xs text-arang-muted"><span><strong className="tabular text-arang">{fmtDuration(logged)}</strong> tercatat</span><span>{t.estimatedHours ? `estimasi ${t.estimatedHours} j` : 'tanpa estimasi'}</span></div>
                 <div className="flex items-center justify-between gap-3 rounded-lg bg-canvas px-3 py-2">
                   <span className="tabular flex items-center gap-2 text-xl font-bold">{running && <span className="h-2 w-2 animate-pulse rounded-full bg-danger" />}{fmtClock(running ? timerSeconds : 0)}</span>
-                  <button type="button" onClick={() => (running ? stopTimer() : startTimer(t.id))} className={`btn btn-sm ${running ? 'btn-outline' : 'btn-kunyit'}`}>
+                  <button type="button" onClick={async () => (running ? stopTimer() : startTimer(t.id))} className={`btn btn-sm ${running ? 'btn-outline' : 'btn-kunyit'}`}>
                     {running ? <><Square size={13} />Hentikan</> : <><Play size={13} />Mulai timer</>}
                   </button>
                 </div>

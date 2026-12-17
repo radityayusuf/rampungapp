@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Hash, Lock, Trash2, UserPlus, X } from 'lucide-react';
+import { AlertTriangle, Hash, Trash2 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { isValidProjectKey, projectKey, rupiah } from '../lib/format';
-import { Avatar, Modal } from './ui';
+import { Modal } from './ui';
 
 const NAME_MAX = 120;
 
@@ -29,7 +29,7 @@ const Label: React.FC<{ htmlFor: string; children: React.ReactNode; aside?: Reac
  * dengan pratinjau langsung. Pemilik/admin juga melihat zona berbahaya (hapus proyek).
  */
 export const ProjectSettingsDialog: React.FC<{ projectId: string; onClose: () => void; onDelete: () => void }> = ({ projectId, onClose, onDelete }) => {
-  const { projects, spaces, clients, tasks, users, me, canManage, updateProject, notify } = useApp();
+  const { projects, spaces, clients, tasks, canManage, updateProject, notify } = useApp();
   const p = projects.find((x) => x.id === projectId);
   const currentKey = p ? projectKey(p) : '';
   const initial = useMemo(() => p && ({
@@ -41,7 +41,6 @@ export const ProjectSettingsDialog: React.FC<{ projectId: string; onClose: () =>
     startDate: p.startDate ?? '',
     dueDate: p.dueDate ?? '',
     budget: p.budget ? String(p.budget / 1_000_000) : '',
-    memberIds: [...p.memberIds],
   }), [p?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [f, setF] = useState(initial);
   if (!p || !f || !initial) return null;
@@ -52,10 +51,6 @@ export const ProjectSettingsDialog: React.FC<{ projectId: string; onClose: () =>
   const taken = projects.some((x) => x.id !== p.id && projectKey(x) === key);
   const ownTasks = tasks.filter((t) => t.projectId === p.id).length;
   const keyChanged = key !== currentKey;
-  // Anggota proyek diatur pemilik/admin workspace atau pembuat proyek (sama dengan aturan server).
-  const canManageMembers = canManage || p.ownerId === me.id;
-  const inProject = f.memberIds.map((id) => users.find((u) => u.id === id)).filter((u): u is NonNullable<typeof u> => !!u);
-  const candidates = users.filter((u) => !f.memberIds.includes(u.id));
   const dirty = JSON.stringify({ ...f, name, key }) !== JSON.stringify(initial);
   const problem =
     !name ? 'Nama proyek wajib diisi.'
@@ -77,7 +72,6 @@ export const ProjectSettingsDialog: React.FC<{ projectId: string; onClose: () =>
       description: f.description.trim(),
       spaceId: f.spaceId,
       clientId: f.clientId || undefined,
-      ...(canManageMembers ? { memberIds: f.memberIds } : {}),
       startDate: f.startDate,
       dueDate: f.dueDate,
       ...(canManage ? { budget: Math.round((Number(f.budget) || 0) * 1_000_000) } : {}),
@@ -160,31 +154,6 @@ export const ProjectSettingsDialog: React.FC<{ projectId: string; onClose: () =>
               </select>
             </div>
           </div>
-        </Section>
-
-        <Section title="Anggota proyek" desc={canManageMembers ? 'Hanya orang di daftar ini yang bisa membuka proyek. Pemilik dan admin workspace selalu bisa.' : 'Diatur pemilik, admin, atau pembuat proyek.'}>
-          <ul aria-label="Daftar anggota proyek" className="m-0 flex list-none flex-col divide-y divide-line-soft rounded-xl border border-line p-0">
-            {inProject.map((u) => (
-              <li key={u.id} className="flex items-center gap-3 px-3.5 py-2.5">
-                <Avatar userId={u.id} size={30} />
-                <span className="flex min-w-0 flex-1 flex-col leading-tight"><span className="truncate text-[13.5px] font-semibold text-arang">{u.name}{u.id === me.id ? ' (Anda)' : ''}</span><span className="truncate text-xs text-arang-muted">{u.id === p.ownerId ? 'Pembuat proyek' : u.email}</span></span>
-                {canManageMembers && u.id !== p.ownerId && <button type="button" aria-label={`Keluarkan ${u.name} dari proyek`} title="Keluarkan dari proyek" className="btn-icon h-8 w-8 border-0 text-arang-muted hover:bg-danger-soft hover:text-danger" onClick={() => set('memberIds', f.memberIds.filter((x) => x !== u.id))}><X size={15} /></button>}
-              </li>
-            ))}
-            {!inProject.length && <li className="px-3.5 py-3 text-[13px] text-arang-muted">Belum ada anggota. Hanya pemilik dan admin workspace yang bisa membuka proyek ini.</li>}
-          </ul>
-          {canManageMembers ? (
-            candidates.length > 0 ? (
-              <div className="flex items-center gap-2">
-                <UserPlus size={16} className="shrink-0 text-arang-muted" />
-                <label htmlFor="pj-add" className="sr-only">Tambah anggota proyek</label>
-                <select id="pj-add" className="input" value="" onChange={(e) => e.target.value && set('memberIds', [...f.memberIds, e.target.value])}>
-                  <option value="">Tambah anggota ke proyek…</option>
-                  {candidates.map((u) => <option key={u.id} value={u.id}>{u.name}{u.email ? ` · ${u.email}` : ''}</option>)}
-                </select>
-              </div>
-            ) : <span className="text-xs text-arang-muted">Semua anggota workspace sudah ada di proyek ini. Undang orang baru lewat Pengaturan → Anggota tim.</span>
-          ) : <span className="flex items-center gap-1.5 text-xs text-arang-muted"><Lock size={12} />Anda bisa melihat daftar ini, tetapi tidak bisa mengubahnya.</span>}
         </Section>
 
         <Section title="Jadwal & anggaran" desc={canManage ? 'Tanggal dipakai linimasa dan pengingat. Anggaran hanya terlihat pemilik dan admin.' : 'Tanggal dipakai linimasa dan pengingat tenggat.'}>

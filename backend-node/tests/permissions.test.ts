@@ -34,7 +34,7 @@ describe('hak anggota: tugas', () => {
   it('tidak bisa mengakali hak hapus', async () => {
     const { owner, member } = await team();
     const base = { createdBy: owner.me };
-    await push(owner.token, [task('t1', 'Asli', base), ...rec('projects', { id: 'p1', name: 'P', status: 'active' }), ...rec('projects', { id: 'p2', name: 'P2', status: 'active', memberIds: [owner.me, member.me] })]).expect(200);
+    await push(owner.token, [task('t1', 'Asli', base), ...rec('projects', { id: 'p1', name: 'P', status: 'active' }), ...rec('projects', { id: 'p2', name: 'P2', status: 'active' })]).expect(200);
     const t = (extra: Record<string, unknown>, id = 't1') => [{ c: 'tasks', id, data: { id, title: 'Asli', projectId: 'p1', createdBy: owner.me, ...extra } }];
 
     await push(member.token, t({ createdBy: member.me })).expect(403); // mengaku pembuat

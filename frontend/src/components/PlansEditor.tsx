@@ -3,10 +3,11 @@ import { ExternalLink, Infinity as InfinityIcon, RotateCcw, Save } from 'lucide-
 import { useApp } from '../store/AppContext';
 import { href } from '../store/router';
 import { api } from '../lib/api';
-import type { PlanConfig, PlanLimits } from '../lib/api';
+import type { PlanConfig, PlanLimits, ApiPlanHistoryEntry } from '../lib/api';
 import { errMsg, rupiah } from '../lib/format';
 import { refreshPlanCatalog } from '../lib/plans';
 
+import { confirmDialog } from './Confirm';
 type LimitKey = keyof PlanLimits;
 const PLAN_NAME = { gratis: 'Gratis', pro: 'Pro', bisnis: 'Bisnis', enterprise: 'Enterprise' } as const;
 const COLOR = { gratis: '#A9B4BB', pro: '#0F9D8A', bisnis: '#1D5FA8', enterprise: '#F2B33D' } as const;
@@ -44,14 +45,16 @@ export const PlansEditor: React.FC = () => {
   const [itemsText, setItemsText] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [history, setHistory] = useState<ApiPlanHistoryEntry[]>([]);
 
-  const adopt = (c: PlanConfig) => {
+  const adopt = async (c: PlanConfig) => {
     setSaved(c);
     setDraft(structuredClone(c));
     setItemsText(Object.fromEntries(Object.entries(c.catalog).map(([k, v]) => [k, v.items.join('\n')])));
   };
   useEffect(() => {
     api.adminPlans().then((r) => { setDefaults(r.defaults); adopt(r.config); }).catch((e) => setErr(errMsg(e)));
+    api.adminPlanHistory().then((r) => setHistory(r.history)).catch(() => undefined);
   }, []);
 
   // Draf lengkap = nilai formulir + daftar fitur dari kotak teks (satu fitur per baris).
@@ -87,6 +90,7 @@ export const PlansEditor: React.FC = () => {
       const r = await api.saveAdminPlans(full);
       adopt(r.config);
       await refreshPlanCatalog();
+      api.adminPlanHistory().then((h) => setHistory(h.history)).catch(() => undefined);
       notify('Paket diperbarui', 'Harga dan batas baru langsung berlaku di seluruh Rampung.', 'success');
     } catch (e) {
       setErr(errMsg(e));
@@ -94,8 +98,8 @@ export const PlansEditor: React.FC = () => {
       setBusy(false);
     }
   };
-  const resetDefaults = () => {
-    if (!defaults || !window.confirm('Isi formulir dengan nilai bawaan Rampung? Perubahan baru tersimpan setelah Anda menekan Simpan.')) return;
+  const resetDefaults = async () => {
+    if (!defaults || !(await confirmDialog('Isi formulir dengan nilai bawaan Rampung? Perubahan baru tersimpan setelah Anda menekan Simpan.'))) return;
     setDraft(structuredClone(defaults));
     setItemsText(Object.fromEntries(Object.entries(defaults.catalog).map(([k, v]) => [k, v.items.join('\n')])));
   };
@@ -172,13 +176,36 @@ export const PlansEditor: React.FC = () => {
         </div>
       </Card>
 
+      <Card title="Riwayat perubahan harga" desc="50 perubahan terakhir. Berguna untuk menelusuri kapan harga atau batas diubah.">
+        {!history.length ? <span className="text-sm text-arang-muted">Belum ada perubahan tercatat.</span> : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[680px] text-left text-[13.5px]">
+              <thead className="text-[12px] font-semibold text-arang-muted"><tr><th className="pb-3 pr-4">Waktu</th><th className="pb-3 pr-4">Paket</th><th className="pb-3 pr-4">Harga baru</th><th className="pb-3 pr-4">Batas anggota</th></tr></thead>
+              <tbody>
+                {history.map((h) => {
+                  const v = (h.newValue ?? {}) as { price?: number; limits?: { members?: number | null } };
+                  return (
+                    <tr key={h.id} className="border-t border-line-soft">
+                      <td className="py-2.5 pr-4 text-arang-muted">{h.createdAt ? new Date(h.createdAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : '–'}</td>
+                      <td className="py-2.5 pr-4 font-semibold">{h.planName}</td>
+                      <td className="py-2.5 pr-4">{typeof v.price === 'number' ? rupiah(v.price) : '–'}</td>
+                      <td className="py-2.5 pr-4">{v.limits?.members == null ? 'Tanpa batas' : `${v.limits.members} orang`}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
       {/* Bilah simpan menempel di bawah */}
       <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-white/95 backdrop-blur lg:left-[260px]">
         <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-8">
           <span className="text-[13px]" style={{ color: err ? '#B42318' : dirty ? '#8A5A00' : '#5B6670' }} role={err ? 'alert' : 'status'}>{err || (dirty ? 'Ada perubahan yang belum disimpan.' : 'Semua perubahan tersimpan.')}</span>
           <div className="flex gap-2">
             <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !defaults} onClick={resetDefaults}><RotateCcw size={14} />Isi nilai bawaan</button>
-            <button type="button" className="btn btn-outline btn-sm" disabled={busy || !dirty} onClick={() => saved && adopt(saved)}>Batalkan</button>
+            <button type="button" className="btn btn-outline btn-sm" disabled={busy || !dirty} onClick={async () => saved && adopt(saved)}>Batalkan</button>
             <button type="button" className="btn btn-primary btn-sm" disabled={busy || !dirty} onClick={save}><Save size={14} />{busy ? 'Menyimpan…' : 'Simpan perubahan'}</button>
           </div>
         </div>

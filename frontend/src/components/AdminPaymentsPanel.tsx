@@ -6,7 +6,9 @@ import type { AdminPayment, AdminPaymentList, PaymentFilter, PaymentSettings } f
 import { errMsg, rupiah } from '../lib/format';
 import { Modal, Pill } from './ui';
 import { STATUS_UI } from './PlanPaymentPanel';
+import { Select } from './Select';
 
+import { confirmDialog } from './Confirm';
 const PLAN: Record<string, string> = { pro: 'Pro', bisnis: 'Bisnis', enterprise: 'Enterprise', gratis: 'Gratis' };
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-');
 
@@ -23,7 +25,7 @@ export const PaymentSettingsCard: React.FC<{ onSaved: () => void }> = ({ onSaved
   const [busy, setBusy] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const apply = (v: PaymentSettings) => {
+  const apply = async (v: PaymentSettings) => {
     setS(v);
     setRows(v.accounts.map(({ bank, number, holder }) => ({ bank, number, holder })));
     setQrisName(v.qrisName);
@@ -65,7 +67,7 @@ export const PaymentSettingsCard: React.FC<{ onSaved: () => void }> = ({ onSaved
   };
 
   const removeQris = async () => {
-    if (!window.confirm('Hapus gambar QRIS? Pembeli tidak akan melihat QRIS lagi.')) return;
+    if (!(await confirmDialog('Hapus gambar QRIS? Pembeli tidak akan melihat QRIS lagi.'))) return;
     setBusy('qris');
     try {
       apply(await api.deleteQris());
@@ -116,10 +118,10 @@ export const PaymentSettingsCard: React.FC<{ onSaved: () => void }> = ({ onSaved
               <label className="flex flex-col gap-1 text-xs font-semibold">Bank<input className="input" aria-label={`Bank rekening ${i + 1}`} value={r.bank} maxLength={60} onChange={(e) => patchRow(i, 'bank', e.target.value)} placeholder="BCA" /></label>
               <label className="flex flex-col gap-1 text-xs font-semibold">Nomor<input className="input" aria-label={`Nomor rekening ${i + 1}`} inputMode="numeric" value={r.number} maxLength={40} onChange={(e) => patchRow(i, 'number', e.target.value)} placeholder="1234567890" /></label>
               <label className="flex flex-col gap-1 text-xs font-semibold">Atas nama<input className="input" aria-label={`Atas nama rekening ${i + 1}`} value={r.holder} maxLength={100} onChange={(e) => patchRow(i, 'holder', e.target.value)} placeholder="PT Rampung" /></label>
-              <button type="button" className="btn-icon" aria-label={`Hapus rekening ${i + 1}`} onClick={() => setRows((x) => x.filter((_, j) => j !== i))}><Trash2 size={15} /></button>
+              <button type="button" className="btn-icon" aria-label={`Hapus rekening ${i + 1}`} onClick={async () => setRows((x) => x.filter((_, j) => j !== i))}><Trash2 size={15} /></button>
             </div>
           ))}
-          {rows.length < 10 && <button type="button" className="btn btn-outline btn-sm self-start" onClick={() => setRows((x) => [...x, { bank: '', number: '', holder: '' }])}><Plus size={14} /> Tambah rekening</button>}
+          {rows.length < 10 && <button type="button" className="btn btn-outline btn-sm self-start" onClick={async () => setRows((x) => [...x, { bank: '', number: '', holder: '' }])}><Plus size={14} /> Tambah rekening</button>}
 
           <label className="flex flex-col gap-1 text-xs font-semibold" htmlFor="pay-instr">Petunjuk untuk pembeli (opsional)
             <textarea id="pay-instr" className="input" rows={3} maxLength={600} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="mis. Konfirmasi ke WhatsApp 0812… bila belum aktif dalam 1 hari kerja." />
@@ -168,12 +170,12 @@ export const AdminPaymentsPanel: React.FC<{ onAwaiting: (n: number) => void; wit
     return () => window.clearInterval(t);
   }, [load]);
 
-  const apply = (e: React.FormEvent) => { e.preventDefault(); setPage(1); setFilter({ ...draft }); };
+  const apply = async (e: React.FormEvent) => { e.preventDefault(); setPage(1); setFilter({ ...draft }); };
   const reset = () => { const f: PaymentFilter = { status: '', q: '', from: '', to: '', basis: 'created' }; setDraft(f); setFilter(f); setPage(1); };
 
   const approve = async (p: AdminPayment) => {
     const msg = `Setujui pembayaran ${rupiah(p.amount)} dari ${p.workspaceName}?\n\nPaket ${PLAN[p.plan] ?? p.plan} (${p.period === 'yearly' ? '12' : '1'} bulan) akan langsung aktif. Pastikan dana sudah masuk ke rekening/QRIS Anda.`;
-    if (!window.confirm(msg)) return;
+    if (!(await confirmDialog(msg))) return;
     setBusyId(p.id);
     try {
       await api.approvePayment(p.id);
@@ -259,7 +261,7 @@ export const AdminPaymentsPanel: React.FC<{ onAwaiting: (n: number) => void; wit
           {tabs.map(([k, l, n]) => {
             const on = (filter.status ?? '') === k;
             return (
-              <button key={k || 'all'} type="button" role="tab" aria-selected={on} onClick={() => pickTab(k)}
+              <button key={k || 'all'} type="button" role="tab" aria-selected={on} onClick={async () => pickTab(k)}
                 className="-mb-px flex h-12 shrink-0 cursor-pointer items-center gap-2 border-0 border-b-2 bg-transparent px-3 text-[13.5px] font-semibold transition-colors"
                 style={on ? { borderBottomColor: '#0F9D8A', color: '#0B5F54' } : { borderBottomColor: 'transparent', color: '#5B6670' }}>
                 {l}{n !== undefined && <span className="rounded-full px-1.5 text-[11px] font-bold" style={on ? { background: '#E3F3F0', color: '#0B5F54' } : { background: '#ECEEEA', color: '#5B6670' }}>{n}</span>}
@@ -275,7 +277,7 @@ export const AdminPaymentsPanel: React.FC<{ onAwaiting: (n: number) => void; wit
             <input id="pf-q" className="input h-10 bg-white pl-9" placeholder="Cari no. pesanan, workspace, atau pembeli" value={draft.q} onChange={(e) => setDraft({ ...draft, q: e.target.value })} />
           </div>
           <label className="flex flex-col gap-1 text-xs font-semibold text-arang-body" htmlFor="pf-basis">Tanggal
-            <select id="pf-basis" className="input h-10 w-auto bg-white" value={draft.basis} onChange={(e) => setDraft({ ...draft, basis: e.target.value as 'created' | 'paid' })}><option value="created">Dibuat</option><option value="paid">Dilunasi</option></select>
+            <Select id="pf-basis" className="input h-10 w-auto bg-white" value={draft.basis} onChange={(e) => setDraft({ ...draft, basis: e.target.value as 'created' | 'paid' })}><option value="created">Dibuat</option><option value="paid">Dilunasi</option></Select>
           </label>
           <label className="flex flex-col gap-1 text-xs font-semibold text-arang-body" htmlFor="pf-from">Dari<input id="pf-from" type="date" className="input h-10 w-auto bg-white" value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} /></label>
           <label className="flex flex-col gap-1 text-xs font-semibold text-arang-body" htmlFor="pf-to">Sampai<input id="pf-to" type="date" className="input h-10 w-auto bg-white" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} /></label>
@@ -288,9 +290,9 @@ export const AdminPaymentsPanel: React.FC<{ onAwaiting: (n: number) => void; wit
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
           <span className="text-[13px] text-arang-muted">{data ? `${data.total.toLocaleString('id-ID')} pembayaran` : ''}{loading ? ' · memuat…' : ''}</span>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn btn-outline btn-sm" disabled={loading} onClick={() => void load()}><RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Segarkan</button>
-            <button type="button" className="btn btn-outline btn-sm" disabled={!!exporting} onClick={() => exportAs('xlsx')}><FileSpreadsheet size={14} /> {exporting === 'xlsx' ? 'Menyiapkan…' : 'Ekspor Excel'}</button>
-            <button type="button" className="btn btn-outline btn-sm" disabled={!!exporting} onClick={() => exportAs('csv')}><Download size={14} /> {exporting === 'csv' ? 'Menyiapkan…' : 'Ekspor CSV'}</button>
+            <button type="button" className="btn btn-outline btn-sm" disabled={loading} onClick={async () => void load()}><RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Segarkan</button>
+            <button type="button" className="btn btn-outline btn-sm" disabled={!!exporting} onClick={async () => exportAs('xlsx')}><FileSpreadsheet size={14} /> {exporting === 'xlsx' ? 'Menyiapkan…' : 'Ekspor Excel'}</button>
+            <button type="button" className="btn btn-outline btn-sm" disabled={!!exporting} onClick={async () => exportAs('csv')}><Download size={14} /> {exporting === 'csv' ? 'Menyiapkan…' : 'Ekspor CSV'}</button>
           </div>
         </div>
 
@@ -328,15 +330,15 @@ export const AdminPaymentsPanel: React.FC<{ onAwaiting: (n: number) => void; wit
                       {p.status === 'paid' && p.paidAt && <div className="mt-1 text-[11.5px] text-arang-muted">{when(p.paidAt)}</div>}
                     </td>
                     <td className="px-5 py-3.5 text-xs">
-                      {p.hasProof ? <button type="button" className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[13px] font-semibold text-brand hover:underline" onClick={() => viewProof(p)}><FileText size={13} /> Lihat</button> : <span className="text-arang-faint">Belum ada</span>}
+                      {p.hasProof ? <button type="button" className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[13px] font-semibold text-brand hover:underline" onClick={async () => viewProof(p)}><FileText size={13} /> Lihat</button> : <span className="text-arang-faint">Belum ada</span>}
                       {p.senderName && <div className="mt-1 text-arang-muted">a.n. {p.senderName}{p.method ? ` · ${p.method === 'qris' ? 'QRIS' : 'rekening'}` : ''}</div>}
                       {p.buyerNote && <div className="mt-1 max-w-[180px] text-arang-muted">“{p.buyerNote}”</div>}
                     </td>
                     <td className="px-5 py-3.5">
                       {actionable ? (
                         <div className="flex justify-end gap-1.5">
-                          <button type="button" className="btn btn-primary btn-sm" disabled={busyId === p.id} onClick={() => approve(p)} aria-label={`Setujui ${p.orderId}`}><Check size={13} /> Setujui</button>
-                          {p.status !== 'expired' && <button type="button" className="btn btn-outline btn-sm" disabled={busyId === p.id} onClick={() => { setRejecting(p); setReason(''); }} aria-label={`Tolak ${p.orderId}`}><X size={13} /> Tolak</button>}
+                          <button type="button" className="btn btn-primary btn-sm" disabled={busyId === p.id} onClick={async () => approve(p)} aria-label={`Setujui ${p.orderId}`}><Check size={13} /> Setujui</button>
+                          {p.status !== 'expired' && <button type="button" className="btn btn-outline btn-sm" disabled={busyId === p.id} onClick={async () => { setRejecting(p); setReason(''); }} aria-label={`Tolak ${p.orderId}`}><X size={13} /> Tolak</button>}
                         </div>
                       ) : <span className="block text-right text-xs text-arang-muted">Selesai</span>}
                     </td>
@@ -349,9 +351,9 @@ export const AdminPaymentsPanel: React.FC<{ onAwaiting: (n: number) => void; wit
 
         {pages > 1 && (
           <div className="flex items-center justify-between border-t border-line px-5 py-3 text-[13px]">
-            <button type="button" className="btn btn-outline btn-sm" disabled={page <= 1} onClick={() => setPage((x) => x - 1)}>Sebelumnya</button>
+            <button type="button" className="btn btn-outline btn-sm" disabled={page <= 1} onClick={async () => setPage((x) => x - 1)}>Sebelumnya</button>
             <span className="text-arang-muted">Halaman {page} dari {pages}</span>
-            <button type="button" className="btn btn-outline btn-sm" disabled={page >= pages} onClick={() => setPage((x) => x + 1)}>Berikutnya</button>
+            <button type="button" className="btn btn-outline btn-sm" disabled={page >= pages} onClick={async () => setPage((x) => x + 1)}>Berikutnya</button>
           </div>
         )}
       </section>
@@ -363,7 +365,7 @@ export const AdminPaymentsPanel: React.FC<{ onAwaiting: (n: number) => void; wit
             <textarea id="rej-note" className="input" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="mis. Nominal di bukti tidak sesuai tagihan." autoFocus />
           </label>
           <div className="flex justify-end gap-2">
-            <button type="button" className="btn btn-outline" onClick={() => setRejecting(null)}>Batal</button>
+            <button type="button" className="btn btn-outline" onClick={async () => setRejecting(null)}>Batal</button>
             <button type="submit" className="btn btn-primary" disabled={reason.trim().length < 3 || busyId !== null}>Tolak pembayaran</button>
           </div>
         </form>

@@ -12,7 +12,9 @@ import { errMsg, fmtDateLong, rupiah } from '../lib/format';
 import { Logo } from '../components/ui';
 import { AdminPaymentsPanel, PaymentSettingsCard } from '../components/AdminPaymentsPanel';
 import { PlansEditor } from '../components/PlansEditor';
+import { Select } from '../components/Select';
 
+import { confirmDialog } from '../components/Confirm';
 /* ───────────────────────── Navigasi panel ───────────────────────── */
 
 const NAV: { group: string; items: { key: AdminSection; label: string; icon: React.ReactNode }[] }[] = [
@@ -117,9 +119,9 @@ const PlanCell: React.FC<{ ws: SystemWorkspace; onSaved: () => void }> = ({ ws, 
   return (
     <div className="flex items-center gap-1.5">
       <label className="sr-only" htmlFor={`plan-${ws.id}`}>Paket {ws.name}</label>
-      <select id={`plan-${ws.id}`} className="input input-sm w-auto" value={plan} onChange={(e) => setPlan(e.target.value)}>
+      <Select id={`plan-${ws.id}`} className="input input-sm w-auto" value={plan} onChange={(e) => setPlan(e.target.value)}>
         {Object.entries(PLAN_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-      </select>
+      </Select>
       {plan !== 'gratis' && (
         <>
           <label className="sr-only" htmlFor={`until-${ws.id}`}>Berlaku sampai</label>
@@ -221,7 +223,7 @@ const WorkspacesPage: React.FC<{ workspaces: SystemWorkspace[]; reload: () => vo
         <div className="flex flex-wrap items-center gap-2">
           <SearchBox id="cari-ws" value={q} onChange={setQ} placeholder="Cari workspace atau pemilik…" />
           <label className="sr-only" htmlFor="f-plan">Filter paket</label>
-          <select id="f-plan" className="input h-10 w-auto" value={plan} onChange={(e) => setPlan(e.target.value)}><option value="">Semua paket</option>{Object.entries(PLAN_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          <Select id="f-plan" className="input h-10 w-auto" value={plan} onChange={(e) => setPlan(e.target.value)}><option value="">Semua paket</option>{Object.entries(PLAN_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
         </div>
         <span className="text-[13px] text-arang-muted">{list.length} workspace</span>
       </div>
@@ -260,7 +262,7 @@ const UsersPage: React.FC<{ users: SystemUser[]; setUsers: React.Dispatch<React.
   const list = users.filter((u) => (!role || u.role === role) && (!q || `${u.name} ${u.email} ${u.workspaceName}`.toLowerCase().includes(q.toLowerCase())));
 
   const changeRole = async (u: SystemUser, r: string) => {
-    if (!window.confirm(`Ubah peran ${u.email} menjadi ${ROLE_STYLE[r]?.[0] ?? r}?`)) return;
+    if (!(await confirmDialog(`Ubah peran ${u.email} menjadi ${ROLE_STYLE[r]?.[0] ?? r}?`))) return;
     try {
       await api.updateSystemUserRole(u.id, r);
       setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, role: r } : x)));
@@ -270,7 +272,7 @@ const UsersPage: React.FC<{ users: SystemUser[]; setUsers: React.Dispatch<React.
     }
   };
   const remove = async (u: SystemUser) => {
-    if (!window.confirm(`Hapus akun ${u.name} (${u.email}) dari Rampung? Tindakan ini tidak dapat dibatalkan.`)) return;
+    if (!(await confirmDialog(`Hapus akun ${u.name} (${u.email}) dari Rampung? Tindakan ini tidak dapat dibatalkan.`))) return;
     setBusy(u.id);
     try {
       await api.deleteSystemUser(u.id);
@@ -289,7 +291,7 @@ const UsersPage: React.FC<{ users: SystemUser[]; setUsers: React.Dispatch<React.
         <div className="flex flex-wrap items-center gap-2">
           <SearchBox id="cari-user" value={q} onChange={setQ} placeholder="Cari nama, email, atau workspace…" />
           <label className="sr-only" htmlFor="f-role">Filter peran</label>
-          <select id="f-role" className="input h-10 w-auto" value={role} onChange={(e) => setRole(e.target.value)}><option value="">Semua peran</option>{Object.entries(ROLE_STYLE).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select>
+          <Select id="f-role" className="input h-10 w-auto" value={role} onChange={(e) => setRole(e.target.value)}><option value="">Semua peran</option>{Object.entries(ROLE_STYLE).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</Select>
         </div>
         <span className="text-[13px] text-arang-muted">{list.length} pengguna</span>
       </div>
@@ -314,16 +316,16 @@ const UsersPage: React.FC<{ users: SystemUser[]; setUsers: React.Dispatch<React.
                       {self ? <RolePill role={account?.is_superadmin ? 'superadmin' : u.role} /> : (
                         <>
                           <label className="sr-only" htmlFor={`role-${u.id}`}>Peran {u.name}</label>
-                          <select id={`role-${u.id}`} className="input input-sm w-auto" value={u.role} onChange={(e) => changeRole(u, e.target.value)}>
+                          <Select id={`role-${u.id}`} className="input input-sm w-auto" value={u.role} onChange={(e) => changeRole(u, e.target.value)}>
                             {Object.entries(ROLE_STYLE).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}
-                          </select>
+                          </Select>
                         </>
                       )}
                     </td>
                     <td className="px-5 py-3">{u.workspaceName}</td>
                     <td className="px-5 py-3 text-xs text-arang-muted">{day(u.createdAt)}</td>
                     <td className="px-5 py-3 text-right">
-                      {!self && <button type="button" aria-label={`Hapus ${u.email}`} title="Hapus akun" disabled={busy === u.id} onClick={() => remove(u)} className="btn-icon h-8 w-8 border-0 bg-transparent text-arang-muted hover:bg-danger-soft hover:text-danger"><Trash2 size={15} /></button>}
+                      {!self && <button type="button" aria-label={`Hapus ${u.email}`} title="Hapus akun" disabled={busy === u.id} onClick={async () => remove(u)} className="btn-icon h-8 w-8 border-0 bg-transparent text-arang-muted hover:bg-danger-soft hover:text-danger"><Trash2 size={15} /></button>}
                     </td>
                   </tr>
                 );
@@ -356,7 +358,7 @@ const DemoCleanupPanel: React.FC = () => {
   const [report, setReport] = useState<Awaited<ReturnType<typeof api.demoCleanup>> | null>(null);
   const [busy, setBusy] = useState('');
   const run = async (apply: boolean) => {
-    if (apply && !window.confirm(`Hapus ${report?.total ?? ''} catatan data contoh dari ${report?.workspaces.length ?? ''} workspace? Data buatan pengguna tidak ikut terhapus. Tindakan ini tidak bisa dibatalkan.`)) return;
+    if (apply && !(await confirmDialog(`Hapus ${report?.total ?? ''} catatan data contoh dari ${report?.workspaces.length ?? ''} workspace? Data buatan pengguna tidak ikut terhapus. Tindakan ini tidak bisa dibatalkan.`))) return;
     setBusy(apply ? 'apply' : 'check');
     try {
       const r = await api.demoCleanup(apply);
@@ -373,8 +375,8 @@ const DemoCleanupPanel: React.FC = () => {
       <div className="flex flex-col gap-4 text-[13.5px]">
         <p className="m-0 text-arang-body">Versi lama Rampung menyisipkan data contoh (proyek “Website PT Sinar Jaya”, anggota Dimas/Bayu/Nadia, klien, invoice, dll.) ke workspace. Fitur ini sudah dihapus, tetapi data yang terlanjur tersimpan bisa dibersihkan di sini. Hanya catatan yang <b>ID dan isinya sama persis</b> dengan data contoh yang dihapus, beserta komentar/aktivitas yang merujuknya — data buatan pengguna tetap aman.</p>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn btn-outline btn-sm" disabled={!!busy} onClick={() => run(false)}>{busy === 'check' ? 'Memeriksa…' : 'Periksa data contoh'}</button>
-          {report && report.total > 0 && <button type="button" className="btn btn-sm border-0 bg-danger text-white hover:brightness-95" disabled={!!busy} onClick={() => run(true)}>{busy === 'apply' ? 'Menghapus…' : `Hapus ${report.total} catatan data contoh`}</button>}
+          <button type="button" className="btn btn-outline btn-sm" disabled={!!busy} onClick={async () => run(false)}>{busy === 'check' ? 'Memeriksa…' : 'Periksa data contoh'}</button>
+          {report && report.total > 0 && <button type="button" className="btn btn-sm border-0 bg-danger text-white hover:brightness-95" disabled={!!busy} onClick={async () => run(true)}>{busy === 'apply' ? 'Menghapus…' : `Hapus ${report.total} catatan data contoh`}</button>}
         </div>
         {report && (report.total === 0 ? (
           <span className="flex items-center gap-2 font-semibold text-brand"><CheckCircle2 size={15} />Tidak ada data contoh. Database sudah bersih.</span>
@@ -479,8 +481,8 @@ export const AdminConsole: React.FC<{ section: AdminSection }> = ({ section }) =
   const sidebar = (
     <div className="flex h-full flex-col bg-[#0E171C] text-white" style={{ color: '#fff' }}>
       <div className="flex items-center justify-between px-5 pb-4 pt-5">
-        <a href={href.admin()} aria-label="Dasbor platform"><Logo size={24} dark /></a>
-        <button type="button" aria-label="Tutup menu" onClick={() => setMenu(false)} className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border-0 bg-white/10 text-white lg:hidden"><X size={16} /></button>
+        <a href={href.admin()} aria-label="Dasbor platform"><Logo size={28} dark /></a>
+        <button type="button" aria-label="Tutup menu" onClick={async () => setMenu(false)} className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border-0 bg-white/10 text-white lg:hidden"><X size={16} /></button>
       </div>
       <div className="mx-5 mb-4 flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[12px] font-semibold" style={{ color: '#D7F0EB' }}><ShieldCheck size={14} className="text-[#5EE0C9]" />Panel Superadmin</div>
       <nav aria-label="Menu superadmin" className="flex flex-1 flex-col gap-5 overflow-y-auto px-3">
@@ -490,7 +492,7 @@ export const AdminConsole: React.FC<{ section: AdminSection }> = ({ section }) =
             {g.items.map((it) => {
               const on = section === it.key;
               return (
-                <a key={it.key} href={href.admin(it.key)} onClick={() => setMenu(false)} aria-current={on ? 'page' : undefined}
+                <a key={it.key} href={href.admin(it.key)} onClick={async () => setMenu(false)} aria-current={on ? 'page' : undefined}
                   className={`relative flex min-h-[40px] items-center justify-between gap-2 rounded-lg px-3 text-[13.5px] font-medium transition-colors ${on ? 'bg-white/[0.08]' : 'hover:bg-white/[0.04]'}`} style={{ color: on ? '#fff' : '#AEBAC1' }}>
                   {on && <span aria-hidden="true" className="absolute inset-y-2 left-0 w-[3px] rounded-r bg-[#5EE0C9]" />}
                   <span className="flex items-center gap-2.5"><span style={{ color: on ? '#5EE0C9' : '#7F9099' }}>{it.icon}</span>{it.label}</span>
@@ -508,7 +510,7 @@ export const AdminConsole: React.FC<{ section: AdminSection }> = ({ section }) =
         <div className="flex items-center gap-3 rounded-lg px-3 py-2">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F2B33D] text-[11px] font-black" style={{ color: '#2A1D00' }}>{me.initials}</span>
           <div className="min-w-0 flex-1 leading-tight"><div className="truncate text-[13px] font-semibold">{me.name}</div><div className="truncate text-[11.5px]" style={{ color: '#7F9099' }}>{account?.email}</div></div>
-          <button type="button" aria-label="Keluar" title="Keluar" onClick={() => { logout(); go(href.landing); }} className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent hover:bg-white/10" style={{ color: '#AEBAC1' }}><LogOut size={15} /></button>
+          <button type="button" aria-label="Keluar" title="Keluar" onClick={async () => { logout(); go(href.landing); }} className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent hover:bg-white/10" style={{ color: '#AEBAC1' }}><LogOut size={15} /></button>
         </div>
       </div>
     </div>
@@ -519,21 +521,21 @@ export const AdminConsole: React.FC<{ section: AdminSection }> = ({ section }) =
       <aside className="sticky top-0 hidden h-screen w-[260px] shrink-0 lg:block">{sidebar}</aside>
       {menu && (
         <div className="fixed inset-0 z-50 lg:hidden">
-          <div className="absolute inset-0 bg-black/50" onClick={() => setMenu(false)} />
+          <div className="absolute inset-0 bg-black/50" onClick={async () => setMenu(false)} />
           <aside className="absolute inset-y-0 left-0 w-[280px] max-w-[88vw]">{sidebar}</aside>
         </div>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-line bg-white/90 px-4 backdrop-blur sm:px-8">
-          <button type="button" aria-label="Buka menu" onClick={() => setMenu(true)} className="btn-icon border-0 lg:hidden"><Menu size={18} /></button>
+          <button type="button" aria-label="Buka menu" onClick={async () => setMenu(true)} className="btn-icon border-0 lg:hidden"><Menu size={18} /></button>
           <nav aria-label="Jejak halaman" className="flex min-w-0 items-center gap-1.5 text-[13px] text-arang-muted">
             <span className="hidden sm:inline">Panel Superadmin</span><span aria-hidden="true" className="hidden sm:inline">/</span>
             <span className="truncate font-semibold text-arang">{title}</span>
           </nav>
           <div className="flex-1" />
           <a href={href.landing} target="_blank" rel="noreferrer" className="hidden items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-semibold hover:bg-canvas md:inline-flex" style={{ color: '#3D4750' }}><ExternalLink size={14} />Lihat situs</a>
-          <button type="button" onClick={() => void load()} disabled={loading} aria-label="Muat ulang data" title="Muat ulang data" className="btn btn-outline btn-sm"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} /><span className="hidden sm:inline">{loading ? 'Memuat…' : 'Muat ulang'}</span></button>
+          <button type="button" onClick={async () => void load()} disabled={loading} aria-label="Muat ulang data" title="Muat ulang data" className="btn btn-outline btn-sm"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} /><span className="hidden sm:inline">{loading ? 'Memuat…' : 'Muat ulang'}</span></button>
           <span title={account?.email} className="ml-1 hidden h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F2B33D] text-[11.5px] font-black sm:flex" style={{ color: '#2A1D00' }}>{me.initials}</span>
         </header>
 
