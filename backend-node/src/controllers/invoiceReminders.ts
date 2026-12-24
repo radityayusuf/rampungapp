@@ -3,9 +3,10 @@ import { prisma } from '../db';
 import { AuthRequest } from '../types';
 import { parseId } from '../validation';
 import { emailLayout, escapeHtml, sendMail } from '../mail';
+import { hasPermission } from '../services/authz';
 
-const isAdmin = (u: AuthRequest['user']) => !!u && (u.role === 'owner' || u.role === 'admin' || u.role === 'superadmin');
-const deny = (res: Response) => res.status(403).json({ message: 'Hanya pemilik atau admin yang boleh mengirim pengingat.' });
+const deny = (res: Response) => res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin mengirim pengingat.' });
+const denyRead = (res: Response) => res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin melihat pengingat.' });
 
 const shape = (r: any) => ({ id: String(r.id), sentAt: r.sent_at, channel: r.channel });
 
@@ -21,6 +22,7 @@ async function invoiceOf(req: AuthRequest) {
 }
 
 export async function list(req: AuthRequest, res: Response): Promise<void> {
+  if (!hasPermission(req.user, 'keuangan.view')) return void denyRead(res);
   const inv = await invoiceOf(req);
   if (!inv) { res.status(404).json({ message: 'Invoice tidak ditemukan.' }); return; }
   const rows = await prisma.invoice_reminders.findMany({ where: { invoice_id: inv.id }, orderBy: { id: 'desc' } });
@@ -29,7 +31,7 @@ export async function list(req: AuthRequest, res: Response): Promise<void> {
 
 /** Kirim pengingat tagihan lewat email ke klien lalu catat di riwayat. */
 export async function send(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'keuangan.manage')) return void deny(res);
   const inv = await invoiceOf(req);
   if (!inv) { res.status(404).json({ message: 'Invoice tidak ditemukan.' }); return; }
   if (inv.status === 'paid') { res.status(409).json({ message: 'Invoice ini sudah lunas.' }); return; }

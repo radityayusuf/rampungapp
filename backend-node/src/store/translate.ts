@@ -6,22 +6,67 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../db';
 import { PLAN_LABEL, Plan, effectivePlan, sanitizeModules } from '../services/plans';
-import { effectiveRole } from '../services/membership';
+import { hasPermission } from '../services/authz';
+import { normalizeProjectRole, type ProjectRole } from '../services/projectAccess';
 import type { AuthenticatedUser } from '../types';
 
 type Obj = Record<string, any>;
 type Tx = Prisma.TransactionClient;
 
 export const COLLECTIONS = [
-  'workspace', 'members', 'spaces', 'projects', 'tasks', 'comments', 'activities', 'notifications',
+  'workspace', 'members', 'spaces', 'projects', 'sprints', 'components', 'versions', 'savedFilters', 'tasks', 'comments', 'activities', 'notifications',
   'timeEntries', 'clients', 'deals', 'invoices', 'expenses', 'attendances', 'leaves', 'automations',
 ] as const;
 export type CollectionName = typeof COLLECTIONS[number];
 
 const DOMAIN = [
-  'projects', 'tasks', 'comments', 'activities', 'notifications', 'timeEntries', 'clients',
+  'projects', 'sprints', 'components', 'versions', 'savedFilters', 'tasks', 'comments', 'activities', 'notifications', 'timeEntries', 'clients',
   'deals', 'invoices', 'expenses', 'attendances', 'leaves', 'automations', 'spaces',
 ] as const;
+
+const ISSUE_TYPES = ['task', 'story', 'bug', 'epic'] as const;
+const SPRINT_STATUSES = ['planned', 'active', 'completed'] as const;
+const VERSION_STATUSES = ['unreleased', 'released', 'archived'] as const;
+const SAVED_FILTER_VIEWS = ['board', 'list'] as const;
+const SWIMLANES = ['none', 'assignee', 'priority', 'epic', 'label'] as const;
+/** Nilai batas WIP yang disimpan: hanya status dengan batas positif. */
+function wipLimitsOf(v: unknown): Record<string, number> {
+  const o = asObj(v);
+  const out: Record<string, number> = {};
+  for (const key of ['todo', 'in_progress', 'review', 'done']) {
+    const n = num(o[key]);
+    if (n !== null && Number.isInteger(n) && n > 0 && n <= 999) out[key] = n;
+  }
+  return out;
+}
+function parseJson(raw: string | null | undefined): any {
+  if (!raw) return {};
+  try { const v = JSON.parse(raw); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+}
+function issueType(v: unknown): string {
+  const s = str(v);
+  return (ISSUE_TYPES as readonly string[]).includes(s ?? '') ? s! : 'task';
+}
+function sprintStatus(v: unknown): string {
+  const s = str(v);
+  return (SPRINT_STATUSES as readonly string[]).includes(s ?? '') ? s! : 'planned';
+}
+function boardSwimlane(v: unknown): string {
+  const s = str(v);
+  return (SWIMLANES as readonly string[]).includes(s ?? '') ? s! : 'none';
+}
+function nullableSwimlane(v: unknown): string | null {
+  const s = str(v);
+  return (SWIMLANES as readonly string[]).includes(s ?? '') ? s! : null;
+}
+function versionStatus(v: unknown): string {
+  const s = str(v);
+  return (VERSION_STATUSES as readonly string[]).includes(s ?? '') ? s! : 'unreleased';
+}
+function savedFilterViewType(v: unknown): string {
+  const s = str(v);
+  return (SAVED_FILTER_VIEWS as readonly string[]).includes(s ?? '') ? s! : 'board';
+}
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 /** Awalan kunci tiket: huruf besar/angka, diawali huruf, 2–10 karakter. Nilai lain diabaikan (kembali dihitung dari nama). */
@@ -173,11 +218,13 @@ async function memberRows(wsId: bigint): Promise<Obj[]> {
     orderBy: { id: 'asc' },
     select: {
       role: true,
-      user: { select: { id: true, name: true, email: true, email_verified_at: true, phone: true, title: true, is_superadmin: true, avatar_color: true, avatar_url: true } },
+      role_ref: { select: { key: true, name: true } },
+      user: { select: { id: true, name: true, email: true, email_verified_at: true, phone: true, title: true, avatar_color: true, avatar_url: true } },
     },
   });
   const result: Obj[] = rows.map((r, i) => {
-    const role = effectiveRole(r.user, r.role);
+    const role = r.role_ref?.key ?? r.role;
+    const roleName = r.role_ref?.name ?? (role === 'owner' ? 'Pemilik' : role === 'admin' ? 'Pengelola' : role === 'member' ? 'Anggota' : role);
     const base: Obj = {
       id: `u${r.user.id}`,
       name: r.user.name,
@@ -186,7 +233,8 @@ async function memberRows(wsId: bigint): Promise<Obj[]> {
       color: r.user.avatar_color || PALETTE[i % PALETTE.length],
       email: r.user.email,
       role,
-      title: r.user.title ?? (role === 'owner' || role === 'superadmin' ? 'Pemilik' : role === 'admin' ? 'Admin' : 'Anggota'),
+      roleName,
+      title: r.user.title ?? (role === 'owner' ? 'Pemilik' : role === 'admin' ? 'Pengelola' : roleName),
     };
     if (r.user.phone) base.phone = r.user.phone;
     if (r.user.avatar_url) base.avatarUrl = r.user.avatar_url;
@@ -211,13 +259,22 @@ async function memberRows(wsId: bigint): Promise<Obj[]> {
 }
 
 async function loadTasks(wsId: bigint): Promise<Obj[]> {
-  const [rows, watchers, deps, timeSums, attachments, childRows, childWatchers, childDeps, childTimeSums, childAtts] = await Promise.all([
-    prisma.tasks.findMany({ where: { workspace_id: wsId, parent_task_id: null, deleted_at: null }, orderBy: { id: 'asc' } }),
+  const [rowsWithProject, childWithProject, watchers, deps, timeSums, attachments, childWatchers, childDeps, childTimeSums, childAtts] = await Promise.all([
+    prisma.tasks.findMany({
+      where: { workspace_id: wsId, parent_task_id: null, deleted_at: null }, orderBy: { id: 'asc' },
+      include: {
+        project: { select: { rid: true } }, epic: { select: { rid: true } }, sprint: { select: { rid: true } },
+        component: { select: { rid: true } }, fix_version: { select: { rid: true } },
+      },
+    }),
+    prisma.tasks.findMany({
+      where: { workspace_id: wsId, parent_task_id: { not: null }, deleted_at: null }, orderBy: { id: 'asc' },
+      include: { project: { select: { rid: true } } },
+    }),
     prisma.task_watchers.findMany({ where: { task: { workspace_id: wsId } }, select: { task_id: true, user_id: true } }),
     prisma.task_dependencies.findMany({ where: { task: { workspace_id: wsId } }, select: { task_id: true, depends_on: { select: { rid: true } } } }),
     prisma.time_entries.groupBy({ by: ['task_id'], where: { workspace_id: wsId, task_id: { not: null } }, _sum: { duration_seconds: true } }),
     prisma.uploads.findMany({ where: { workspace_id: wsId, task_id: { not: null } }, select: { id: true, task_id: true, original_name: true, size: true, created_at: true, stored_name: true } }),
-    prisma.tasks.findMany({ where: { workspace_id: wsId, parent_task_id: { not: null }, deleted_at: null }, orderBy: { id: 'asc' } }),
     prisma.task_watchers.findMany({ where: { task: { workspace_id: wsId, parent_task_id: { not: null } } }, select: { task_id: true, user_id: true } }),
     prisma.task_dependencies.findMany({ where: { task: { workspace_id: wsId, parent_task_id: { not: null } } }, select: { task_id: true, depends_on: { select: { rid: true } } } }),
     prisma.time_entries.groupBy({ by: ['task_id'], where: { workspace_id: wsId, task: { parent_task_id: { not: null } } }, _sum: { duration_seconds: true } }),
@@ -225,15 +282,9 @@ async function loadTasks(wsId: bigint): Promise<Obj[]> {
   ]);
 
   const watchMap = new Map<string, string[]>();
-  for (const w of watchers) {
-    const k = String(w.task_id);
-    watchMap.set(k, [...(watchMap.get(k) ?? []), `u${w.user_id}`]);
-  }
+  for (const w of watchers) watchMap.set(String(w.task_id), [...(watchMap.get(String(w.task_id)) ?? []), `u${w.user_id}`]);
   const depMap = new Map<string, string[]>();
-  for (const d of deps) {
-    const k = String(d.task_id);
-    if (d.depends_on.rid) depMap.set(k, [...(depMap.get(k) ?? []), d.depends_on.rid]);
-  }
+  for (const d of deps) if (d.depends_on.rid) depMap.set(String(d.task_id), [...(depMap.get(String(d.task_id)) ?? []), d.depends_on.rid]);
   const secMap = new Map<string, number>();
   for (const s of timeSums) if (s.task_id) secMap.set(String(s.task_id), s._sum.duration_seconds ?? 0);
   const attMap = new Map<string, Obj[]>();
@@ -246,82 +297,24 @@ async function loadTasks(wsId: bigint): Promise<Obj[]> {
     }]);
   }
 
-  // Child tasks indexed by parent id
   const cWatch = new Map<string, string[]>();
-  for (const w of childWatchers) { const k = String(w.task_id); cWatch.set(k, [...(cWatch.get(k) ?? []), `u${w.user_id}`]); }
+  for (const w of childWatchers) cWatch.set(String(w.task_id), [...(cWatch.get(String(w.task_id)) ?? []), `u${w.user_id}`]);
   const cDep = new Map<string, string[]>();
-  for (const d of childDeps) { const k = String(d.task_id); if (d.depends_on.rid) cDep.set(k, [...(cDep.get(k) ?? []), d.depends_on.rid]); }
+  for (const d of childDeps) if (d.depends_on.rid) cDep.set(String(d.task_id), [...(cDep.get(String(d.task_id)) ?? []), d.depends_on.rid]);
   const cSec = new Map<string, number>();
   for (const s of childTimeSums) if (s.task_id) cSec.set(String(s.task_id), s._sum.duration_seconds ?? 0);
   const cAtt = new Map<string, Obj[]>();
-  for (const a of childAtts) { const k = String(a.task_id); cAtt.set(k, [...(cAtt.get(k) ?? []), { id: String(a.id), name: a.original_name, size: formatSize(Number(a.size)), uploadedAt: a.created_at?.toISOString() ?? new Date().toISOString(), url: `/api/uploads/${a.stored_name}` }]); }
+  for (const a of childAtts) cAtt.set(String(a.task_id), [...(cAtt.get(String(a.task_id)) ?? []), {
+    id: String(a.id), name: a.original_name, size: formatSize(Number(a.size)),
+    uploadedAt: a.created_at?.toISOString() ?? new Date().toISOString(), url: `/api/uploads/${a.stored_name}`,
+  }]);
   const childrenByParent = new Map<string, any[]>();
-  for (const c of childRows) {
+  for (const c of childWithProject) {
     const pid = String(c.parent_task_id);
     childrenByParent.set(pid, [...(childrenByParent.get(pid) ?? []), c]);
   }
 
   const taskToApi = (t: any, childMode: boolean): Obj => {
-    const kid = String(t.id);
-    const wMap = childMode ? cWatch : watchMap;
-    const dMap = childMode ? cDep : depMap;
-    const sMap = childMode ? cSec : secMap;
-    const aMap = childMode ? cAtt : attMap;
-    const base: Obj = {
-      id: t.rid ?? String(t.id),
-      projectId: t.project?.rid ?? (t.project_id ? String(t.project_id) : ''),
-      title: t.title,
-      description: t.description ?? '',
-      status: t.status,
-      priority: t.priority,
-      assigneeId: t.assignee_id ? `u${t.assignee_id}` : '',
-      watcherIds: wMap.get(kid) ?? [],
-      label: t.label ?? 'Manajemen',
-      startDate: t.start_date ?? '',
-      dueDate: t.due_date ?? '',
-      isMilestone: !!t.is_milestone,
-      ...(t.estimated_hours !== null ? { estimatedHours: Number(t.estimated_hours) } : {}),
-      loggedSeconds: sMap.get(kid) ?? 0,
-      dependencies: dMap.get(kid) ?? [],
-      attachments: aMap.get(kid) ?? [],
-      createdBy: t.created_by ? `u${t.created_by}` : '',
-      createdAt: t.created_at?.toISOString() ?? new Date().toISOString(),
-      updatedAt: t.updated_at?.toISOString() ?? new Date().toISOString(),
-      ...(t.completed_at ? { completedAt: t.completed_at.toISOString() } : {}),
-      ...(t.num !== null ? { num: t.num } : {}),
-    };
-    if (!childMode) {
-      const kids = childrenByParent.get(kid) ?? [];
-      base.subtasks = kids.map((k) => ({
-        id: k.rid ?? String(k.id),
-        title: k.title,
-        completed: k.status === 'done',
-        ...(k.assignee_id ? { assigneeId: `u${k.assignee_id}` } : {}),
-      }));
-    } else {
-      base.subtasks = [];
-    }
-    return base;
-  };
-
-  // We need project rid for each task. Fetch task rows with project rid.
-  // We already have rows; let us re-query with project select to be safe.
-  const rowsWithProject = await prisma.tasks.findMany({
-    where: { workspace_id: wsId, parent_task_id: null, deleted_at: null }, orderBy: { id: 'asc' },
-    include: { project: { select: { rid: true } } },
-  });
-  const childWithProject = await prisma.tasks.findMany({
-    where: { workspace_id: wsId, parent_task_id: { not: null }, deleted_at: null }, orderBy: { id: 'asc' },
-    include: { project: { select: { rid: true } } },
-  });
-  // rebuild childrenByParent with project-included rows
-  const childrenByParent2 = new Map<string, any[]>();
-  for (const c of childWithProject) {
-    const pid = String(c.parent_task_id);
-    childrenByParent2.set(pid, [...(childrenByParent2.get(pid) ?? []), c]);
-  }
-  // override closure
-  const taskToApi2 = (t: any, childMode: boolean): Obj => {
     const kid = String(t.id);
     const wMap = childMode ? cWatch : watchMap;
     const dMap = childMode ? cDep : depMap;
@@ -340,6 +333,12 @@ async function loadTasks(wsId: bigint): Promise<Obj[]> {
       startDate: t.start_date ?? '',
       dueDate: t.due_date ?? '',
       isMilestone: !!t.is_milestone,
+      type: issueType(t.type),
+      epicId: t.epic?.rid ?? '',
+      sprintId: t.sprint?.rid ?? '',
+      ...(t.story_points !== null && t.story_points !== undefined ? { storyPoints: dec(t.story_points) } : {}),
+      componentId: t.component?.rid ?? '',
+      fixVersionId: t.fix_version?.rid ?? '',
       ...(t.estimated_hours !== null && t.estimated_hours !== undefined ? { estimatedHours: Number(t.estimated_hours) } : {}),
       loggedSeconds: sMap.get(kid) ?? 0,
       dependencies: dMap.get(kid) ?? [],
@@ -351,7 +350,7 @@ async function loadTasks(wsId: bigint): Promise<Obj[]> {
       ...(t.num !== null && t.num !== undefined ? { num: t.num } : {}),
     };
     if (!childMode) {
-      const kids = childrenByParent2.get(kid) ?? [];
+      const kids = childrenByParent.get(kid) ?? [];
       base.subtasks = kids.map((k) => ({
         id: k.rid ?? String(k.id),
         title: k.title,
@@ -364,7 +363,7 @@ async function loadTasks(wsId: bigint): Promise<Obj[]> {
     return base;
   };
 
-  return rowsWithProject.map((t) => taskToApi2(t, false));
+  return rowsWithProject.map((t) => taskToApi(t, false));
 }
 
 function formatSize(bytes: number): string {
@@ -377,7 +376,8 @@ export async function loadCollections(wsId: bigint): Promise<{ collections: Reco
   for (const c of COLLECTIONS) out[c] = [];
 
   const [ws, members, spaces, projects, tasks, comments, notifications, timeEntries, clients, deals,
-    invoices, expenses, attendances, leaves, automations, auditLogs, projectMembers, expensesByProject] = await Promise.all([
+    invoices, expenses, attendances, leaves, automations, auditLogs, projectMembers, expensesByProject,
+    sprints, components, versions, savedFilters] = await Promise.all([
     workspaceStamp(wsId),
     memberRows(wsId),
     prisma.spaces.findMany({ where: { workspace_id: wsId, deleted_at: null }, orderBy: { id: 'asc' } }),
@@ -392,16 +392,20 @@ export async function loadCollections(wsId: bigint): Promise<{ collections: Reco
     prisma.expenses.findMany({ where: { workspace_id: wsId }, orderBy: { id: 'asc' }, include: { project: { select: { rid: true } } } }),
     prisma.attendances.findMany({ where: { workspace_id: wsId }, orderBy: { id: 'asc' } }),
     prisma.leave_requests.findMany({ where: { workspace_id: wsId }, orderBy: { id: 'asc' } }),
-    prisma.automation_rules.findMany({ where: { workspace_id: wsId }, orderBy: { id: 'asc' } }),
+    prisma.automation_rules.findMany({ where: { workspace_id: wsId }, orderBy: { id: 'asc' }, include: { project: { select: { rid: true } } } }),
     prisma.audit_logs.findMany({ where: { workspace_id: wsId }, orderBy: { id: 'asc' } }),
-    prisma.project_members.findMany({ where: { project: { workspace_id: wsId } }, select: { project_id: true, user_id: true } }),
+    prisma.project_members.findMany({ where: { project: { workspace_id: wsId } }, select: { project_id: true, user_id: true, role: true } }),
     prisma.expenses.groupBy({ by: ['project_id'], where: { workspace_id: wsId, project_id: { not: null } }, _sum: { amount: true } }),
+    prisma.sprints.findMany({ where: { workspace_id: wsId, deleted_at: null }, orderBy: { id: 'asc' }, include: { project: { select: { rid: true } } } }),
+    prisma.project_components.findMany({ where: { workspace_id: wsId, deleted_at: null }, orderBy: { id: 'asc' }, include: { project: { select: { rid: true } } } }),
+    prisma.project_versions.findMany({ where: { workspace_id: wsId, deleted_at: null }, orderBy: { id: 'asc' }, include: { project: { select: { rid: true } } } }),
+    prisma.saved_filters.findMany({ where: { workspace_id: wsId, deleted_at: null }, orderBy: { id: 'asc' }, include: { project: { select: { rid: true } } } }),
   ]);
 
-  const membersByProject = new Map<string, string[]>();
+  const membersByProject = new Map<string, Array<{ userId: string; role: ProjectRole }>>();
   for (const pm of projectMembers) {
     const k = String(pm.project_id);
-    membersByProject.set(k, [...(membersByProject.get(k) ?? []), `u${pm.user_id}`]);
+    membersByProject.set(k, [...(membersByProject.get(k) ?? []), { userId: `u${pm.user_id}`, role: normalizeProjectRole(pm.role) }]);
   }
   const spentByProject = new Map<string, number>();
   for (const e of expensesByProject) if (e.project_id) spentByProject.set(String(e.project_id), dec(e._sum.amount));
@@ -409,23 +413,74 @@ export async function loadCollections(wsId: bigint): Promise<{ collections: Reco
   out.workspace = [ws];
   out.members = members;
   out.spaces = spaces.map((s) => ({ id: s.rid ?? String(s.id), name: s.name, description: s.description ?? '' }));
-  out.projects = projects.map((p) => ({
-    id: p.rid ?? String(p.id),
-    spaceId: p.space?.rid ?? (p.space_id ? String(p.space_id) : ''),
-    name: p.name,
-    shortName: p.short_name ?? p.name,
-    ...(p.ticket_key ? { key: p.ticket_key } : {}),
-    description: p.description ?? '',
-    ...(p.client_id ? { clientId: p.client_id } : {}),
-    budget: dec(p.budget),
-    spent: spentByProject.get(String(p.id)) ?? 0,
-    startDate: p.start_date ?? '',
-    dueDate: p.due_date ?? '',
-    status: p.status,
-    docsContent: p.docs_content ?? '',
-    memberIds: membersByProject.get(String(p.id)) ?? [],
-    clientPortalEnabled: !!p.client_portal_enabled,
-    ...(p.portal_token ? { portalToken: p.portal_token } : {}),
+  out.projects = projects.map((p) => {
+    const roleMembers = [...(membersByProject.get(String(p.id)) ?? [])];
+    if (p.owner_id) {
+      const ownerUid = `u${p.owner_id}`;
+      const existing = roleMembers.find((m) => m.userId === ownerUid);
+      if (existing) existing.role = 'manager';
+      else roleMembers.unshift({ userId: ownerUid, role: 'manager' });
+    }
+    return {
+      id: p.rid ?? String(p.id),
+      spaceId: p.space?.rid ?? (p.space_id ? String(p.space_id) : ''),
+      name: p.name,
+      shortName: p.short_name ?? p.name,
+      ...(p.ticket_key ? { key: p.ticket_key } : {}),
+      description: p.description ?? '',
+      ...(p.client_id ? { clientId: p.client_id } : {}),
+      budget: dec(p.budget),
+      spent: spentByProject.get(String(p.id)) ?? 0,
+      startDate: p.start_date ?? '',
+      dueDate: p.due_date ?? '',
+      status: p.status,
+      docsContent: p.docs_content ?? '',
+      ...(p.owner_id ? { ownerId: `u${p.owner_id}` } : {}),
+      members: roleMembers,
+      memberIds: roleMembers.map((m) => m.userId),
+      clientPortalEnabled: !!p.client_portal_enabled,
+      ...(p.portal_token ? { portalToken: p.portal_token } : {}),
+      enableEpics: !!p.enable_epics,
+      enableSprints: !!p.enable_sprints,
+      boardSwimlane: boardSwimlane(p.board_swimlane),
+      wipLimits: wipLimitsOf(parseJson(p.wip_limits_json)),
+    };
+  });
+  out.sprints = sprints.map((s) => ({
+    id: s.rid ?? String(s.id),
+    projectId: s.project?.rid ?? '',
+    name: s.name,
+    goal: s.goal ?? '',
+    startDate: s.start_date ?? '',
+    endDate: s.end_date ?? '',
+    status: sprintStatus(s.status),
+    ...(s.created_by ? { createdBy: `u${s.created_by}` } : {}),
+  }));
+  out.components = components.map((c) => ({
+    id: c.rid ?? String(c.id),
+    projectId: c.project?.rid ?? '',
+    name: c.name,
+    description: c.description ?? '',
+    leadId: c.lead_id ? `u${c.lead_id}` : '',
+  }));
+  out.versions = versions.map((v) => ({
+    id: v.rid ?? String(v.id),
+    projectId: v.project?.rid ?? '',
+    name: v.name,
+    description: v.description ?? '',
+    status: versionStatus(v.status),
+    startDate: v.start_date ?? '',
+    releaseDate: v.release_date ?? '',
+  }));
+  out.savedFilters = savedFilters.map((f) => ({
+    id: f.rid ?? String(f.id),
+    projectId: f.project?.rid ?? '',
+    name: f.name,
+    query: parseJson(f.query_json),
+    isShared: !!f.is_shared,
+    viewType: savedFilterViewType(f.view_type),
+    ...(nullableSwimlane(f.swimlane) ? { swimlane: nullableSwimlane(f.swimlane) } : {}),
+    createdBy: f.created_by ? `u${f.created_by}` : '',
   }));
   out.tasks = tasks;
   out.comments = comments.map((c) => ({
@@ -498,18 +553,29 @@ export async function loadCollections(wsId: bigint): Promise<{ collections: Reco
   out.automations = automations.map((a) => {
     let action: any = {};
     try { action = JSON.parse(a.action_json || '{}'); } catch {}
+    const cond = parseJson(a.condition_json);
+    const triggerValue = action.value ?? action.triggerValue;
+    const actionValue = action.actionValue;
     return {
       id: a.rid ?? String(a.id), name: a.name ?? 'Otomasi', trigger: a.trigger_type,
-      ...(action.value ? { triggerValue: action.value } : {}),
-      action: action.action ?? 'notify_assignee', isActive: !!a.is_active, runCount: a.run_count,
+      ...(triggerValue ? { triggerValue } : {}),
+      action: action.action ?? 'notify_assignee',
+      ...(actionValue ? { actionValue } : {}),
+      ...(Object.keys(cond).length ? { condition: cond } : {}),
+      ...(a.project?.rid ? { projectId: a.project.rid } : {}),
+      isActive: !!a.is_active, runCount: a.run_count,
     };
   });
-  out.activities = auditLogs.map((a) => ({
-    id: String(a.id), userId: a.actor_id ? `u${a.actor_id}` : 'system', text: a.action,
-    ...(a.task_rid ? { taskId: a.task_rid } : {}),
-    ...(a.project_rid ? { projectId: a.project_rid } : {}),
-    createdAt: a.created_at?.toISOString() ?? new Date().toISOString(),
-  }));
+  out.activities = auditLogs.map((a) => {
+    const meta = parseJson(a.meta_json);
+    return {
+      id: String(a.id), userId: a.actor_id ? `u${a.actor_id}` : 'system', text: a.action,
+      ...(a.task_rid ? { taskId: a.task_rid } : {}),
+      ...(a.project_rid ? { projectId: a.project_rid } : {}),
+      ...(Object.keys(meta).length ? { meta } : {}),
+      createdAt: a.created_at?.toISOString() ?? new Date().toISOString(),
+    };
+  });
 
   let count = 0;
   for (const c of DOMAIN) count += out[c].length;
@@ -546,16 +612,22 @@ export async function findByRidAny(rid: string): Promise<Obj | null> {
   if (m) {
     const u = await prisma.users.findUnique({ where: { id: BigInt(m[1]) } });
     if (u) {
-      const mem = await prisma.workspace_members.findFirst({ where: { user_id: u.id }, select: { role: true, workspace_id: true } });
+      const mem = await prisma.workspace_members.findFirst({
+        where: { user_id: u.id },
+        select: { role: true, role_id: true, workspace_id: true, role_ref: { select: { key: true } } },
+      });
       if (mem) {
         const full = await readRecord(mem.workspace_id, 'members', rid);
         if (full) return { ...full.data, collection: 'members' };
       }
-      return { id: rid, name: u.name, email: u.email, role: u.is_superadmin ? 'superadmin' : 'member', collection: 'members' };
+      return { id: rid, name: u.name, email: u.email, role: mem?.role_ref?.key ?? mem?.role ?? 'member', collection: 'members' };
     }
   }
   const tables: Array<[string, any]> = [
-    ['projects', prisma.projects], ['tasks', prisma.tasks], ['spaces', prisma.spaces],
+    ['projects', prisma.projects], ['sprints', prisma.sprints],
+    ['components', prisma.project_components], ['versions', prisma.project_versions],
+    ['savedFilters', prisma.saved_filters],
+    ['tasks', prisma.tasks], ['spaces', prisma.spaces],
     ['comments', prisma.task_comments], ['notifications', prisma.notifications],
     ['timeEntries', prisma.time_entries], ['clients', prisma.clients], ['deals', prisma.deals],
     ['invoices', prisma.invoices], ['expenses', prisma.expenses], ['attendances', prisma.attendances],
@@ -580,24 +652,91 @@ export async function findByRidAny(rid: string): Promise<Obj | null> {
 /* ─── Apply changes ─── */
 
 async function resolveUser(v: unknown): Promise<bigint | null> { return numericId(v); }
-async function resolveRid(tx: Tx, model: 'project' | 'task' | 'client' | 'space', rid: unknown): Promise<bigint | null> {
+type RidModel = 'project' | 'task' | 'client' | 'space' | 'sprint' | 'component' | 'version';
+async function resolveRid(tx: Tx, model: RidModel, rid: unknown): Promise<bigint | null> {
   const s = str(rid);
   if (!s) return null;
   const row = model === 'project'
     ? await tx.projects.findFirst({ where: { rid: s }, select: { id: true } })
     : model === 'task'
       ? await tx.tasks.findFirst({ where: { rid: s }, select: { id: true } })
-      : model === 'client'
-        ? await tx.clients.findFirst({ where: { rid: s }, select: { id: true } })
-        : await tx.spaces.findFirst({ where: { rid: s }, select: { id: true } });
+      : model === 'sprint'
+        ? await tx.sprints.findFirst({ where: { rid: s }, select: { id: true } })
+        : model === 'component'
+          ? await tx.project_components.findFirst({ where: { rid: s }, select: { id: true } })
+          : model === 'version'
+            ? await tx.project_versions.findFirst({ where: { rid: s }, select: { id: true } })
+            : model === 'client'
+              ? await tx.clients.findFirst({ where: { rid: s }, select: { id: true } })
+              : await tx.spaces.findFirst({ where: { rid: s }, select: { id: true } });
   return row?.id ?? null;
 }
 
-async function syncProjectMembers(tx: Tx, projectId: bigint, memberIds: unknown) {
-  await tx.project_members.deleteMany({ where: { project_id: projectId } });
-  for (const mid of arr(memberIds)) {
-    const uid = numericId(mid);
-    if (uid) await tx.project_members.create({ data: { project_id: projectId, user_id: uid } }).catch(() => undefined);
+/**
+ * Sinkronkan anggota proyek tanpa menghapus peran yang sudah ada.
+ * - `members` (array { userId, role }) menetapkan anggota beserta perannya.
+ * - `memberIds` (format lama) hanya mengatur keanggotaan: anggota lama mempertahankan perannya,
+ *   anggota baru memakai 'member'.
+ * - Pembuat/pemilik proyek (`ownerId`) selalu dipastikan manager.
+ */
+async function syncProjectMembers(
+  tx: Tx,
+  projectId: bigint,
+  input: { members?: unknown; memberIds?: unknown; ownerId?: bigint | null },
+) {
+  const existing = await tx.project_members.findMany({
+    where: { project_id: projectId },
+    select: { user_id: true, role: true },
+  });
+  const existingRole = new Map(existing.map((r) => [String(r.user_id), normalizeProjectRole(r.role)]));
+
+  let desired: Map<string, ProjectRole> | null = null;
+  if (Array.isArray(input.members)) {
+    desired = new Map();
+    for (const raw of input.members) {
+      const m = asObj(raw);
+      const uid = numericId(m.userId ?? m.id);
+      if (!uid) continue;
+      desired.set(String(uid), normalizeProjectRole(m.role));
+    }
+  } else if (input.memberIds !== undefined) {
+    desired = new Map();
+    for (const mid of arr(input.memberIds)) {
+      const uid = numericId(mid);
+      if (!uid) continue;
+      desired.set(String(uid), existingRole.get(String(uid)) ?? 'member');
+    }
+  }
+
+  if (desired) {
+    if (input.ownerId) desired.set(String(input.ownerId), 'manager');
+    const keep = desired;
+    for (const r of existing) {
+      if (!keep.has(String(r.user_id))) {
+        await tx.project_members.deleteMany({ where: { project_id: projectId, user_id: r.user_id } });
+      }
+    }
+    for (const [userId, role] of desired) {
+      const uid = BigInt(userId);
+      const prev = existingRole.get(userId);
+      if (prev === undefined) {
+        await tx.project_members.create({ data: { project_id: projectId, user_id: uid, role } }).catch(() => undefined);
+      } else if (prev !== role) {
+        await tx.project_members.updateMany({ where: { project_id: projectId, user_id: uid }, data: { role } });
+      }
+    }
+    return;
+  }
+
+  // Tidak ada daftar anggota dikirim: hanya pastikan pemilik/pembuat punya baris manager.
+  if (input.ownerId) {
+    const ownerId = input.ownerId;
+    const prev = existingRole.get(String(ownerId));
+    if (prev === undefined) {
+      await tx.project_members.create({ data: { project_id: projectId, user_id: ownerId, role: 'manager' } }).catch(() => undefined);
+    } else if (prev !== 'manager') {
+      await tx.project_members.updateMany({ where: { project_id: projectId, user_id: ownerId }, data: { role: 'manager' } });
+    }
   }
 }
 
@@ -681,7 +820,7 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
         if (existing) await tx.workspace_rates.update({ where: { id: existing.id }, data: { hourly_rate: rate } });
         else await tx.workspace_rates.create({ data: { workspace_id: wsId, user_id: null, hourly_rate: rate } });
       }
-      if (data.enabledModules && (user.role === 'owner' || user.role === 'admin' || user.role === 'superadmin')) {
+      if (data.enabledModules && hasPermission(user, 'modul.manage')) {
         const wanted = asObj(data.enabledModules);
         const codes: Array<[string, 'time_tracking' | 'crm' | 'finance' | 'hr']> = [['timeTracking', 'time_tracking'], ['crm', 'crm'], ['finance', 'finance'], ['sdm', 'hr']];
         for (const [key, code] of codes) {
@@ -750,13 +889,103 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
         client_id: data.clientId !== undefined ? str(data.clientId) : found?.client_id ?? null,
         portal_token: data.portalToken !== undefined ? str(data.portalToken) : found?.portal_token ?? null,
         client_portal_enabled: data.clientPortalEnabled !== undefined ? bool(data.clientPortalEnabled) : found?.client_portal_enabled ?? false,
+        enable_epics: data.enableEpics !== undefined ? bool(data.enableEpics) : found?.enable_epics ?? false,
+        enable_sprints: data.enableSprints !== undefined ? bool(data.enableSprints) : found?.enable_sprints ?? false,
+        board_swimlane: data.boardSwimlane !== undefined ? boardSwimlane(data.boardSwimlane) : boardSwimlane(found?.board_swimlane),
+        wip_limits_json: data.wipLimits !== undefined
+          ? (Object.keys(wipLimitsOf(data.wipLimits)).length ? JSON.stringify(wipLimitsOf(data.wipLimits)) : null)
+          : found?.wip_limits_json ?? null,
+        owner_id: found?.owner_id ?? uid,
       };
       const row = found ? await tx.projects.update({ where: { id: found.id }, data: vals }) : await tx.projects.create({ data: vals });
       if (!found) {
         // Proyek baru selalu mulai dari tampilan papan; tampilan terakhir disimpan di project_views.
         await tx.project_views.create({ data: { project_id: row.id, type: 'kanban', position: 0 } }).catch(() => undefined);
       }
-      if (data.memberIds !== undefined) await syncProjectMembers(tx, row.id, data.memberIds);
+      await syncProjectMembers(tx, row.id, {
+        members: data.members,
+        memberIds: data.memberIds,
+        ownerId: row.owner_id ?? uid,
+      });
+      return;
+    }
+    case 'sprints': {
+      const where = { workspace_id: wsId, rid };
+      if (remove) { await tx.sprints.deleteMany({ where }); return; }
+      const found = await tx.sprints.findFirst({ where });
+      const projectId = (await resolveRid(tx, 'project', data.projectId)) ?? found?.project_id ?? null;
+      if (!projectId) return;
+      const status = data.status !== undefined ? sprintStatus(data.status) : found?.status ?? 'planned';
+      const vals: any = {
+        workspace_id: wsId, rid, project_id: projectId,
+        name: str(data.name) || found?.name || 'Sprint',
+        goal: data.goal !== undefined ? str(data.goal) : found?.goal ?? null,
+        start_date: data.startDate !== undefined ? isoDate(data.startDate) : found?.start_date ?? null,
+        end_date: data.endDate !== undefined ? isoDate(data.endDate) : found?.end_date ?? null,
+        status,
+        created_by: found?.created_by ?? uid,
+      };
+      const row = found ? await tx.sprints.update({ where: { id: found.id }, data: vals }) : await tx.sprints.create({ data: vals });
+      if (status === 'completed' && found?.status !== 'completed') {
+        // Selesaikan sprint: tugas belum selesai kembali ke Backlog, tugas rampung tetap menyimpan sprint untuk riwayat.
+        await tx.tasks.updateMany({
+          where: { sprint_id: row.id, status: { not: 'done' } },
+          data: { sprint_id: null },
+        });
+      }
+      return;
+    }
+    case 'savedFilters': {
+      const where = { workspace_id: wsId, rid };
+      if (remove) { await tx.saved_filters.deleteMany({ where }); return; }
+      const found = await tx.saved_filters.findFirst({ where });
+      const projectId = (await resolveRid(tx, 'project', data.projectId)) ?? found?.project_id ?? null;
+      if (!projectId) return;
+      const vals: any = {
+        workspace_id: wsId, rid, project_id: projectId,
+        name: str(data.name) || found?.name || 'Filter',
+        query_json: data.query !== undefined ? JSON.stringify(asObj(data.query)) : found?.query_json ?? '{}',
+        is_shared: data.isShared !== undefined ? bool(data.isShared) : found?.is_shared ?? false,
+        view_type: data.viewType !== undefined ? savedFilterViewType(data.viewType) : found?.view_type ?? 'board',
+        swimlane: data.swimlane !== undefined ? nullableSwimlane(data.swimlane) : found?.swimlane ?? null,
+        created_by: found?.created_by ?? uid,
+      };
+      if (found) await tx.saved_filters.update({ where: { id: found.id }, data: vals });
+      else await tx.saved_filters.create({ data: vals });
+      return;
+    }
+    case 'components': {
+      const where = { workspace_id: wsId, rid };
+      if (remove) { await tx.project_components.deleteMany({ where }); return; }
+      const found = await tx.project_components.findFirst({ where });
+      const projectId = (await resolveRid(tx, 'project', data.projectId)) ?? found?.project_id ?? null;
+      if (!projectId) return;
+      const vals: any = {
+        workspace_id: wsId, rid, project_id: projectId,
+        name: str(data.name) || found?.name || 'Komponen',
+        description: data.description !== undefined ? str(data.description) : found?.description ?? null,
+        lead_id: data.leadId !== undefined ? await resolveUser(data.leadId) : found?.lead_id ?? null,
+      };
+      if (found) await tx.project_components.update({ where: { id: found.id }, data: vals });
+      else await tx.project_components.create({ data: vals });
+      return;
+    }
+    case 'versions': {
+      const where = { workspace_id: wsId, rid };
+      if (remove) { await tx.project_versions.deleteMany({ where }); return; }
+      const found = await tx.project_versions.findFirst({ where });
+      const projectId = (await resolveRid(tx, 'project', data.projectId)) ?? found?.project_id ?? null;
+      if (!projectId) return;
+      const vals: any = {
+        workspace_id: wsId, rid, project_id: projectId,
+        name: str(data.name) || found?.name || 'Versi',
+        description: data.description !== undefined ? str(data.description) : found?.description ?? null,
+        status: data.status !== undefined ? versionStatus(data.status) : found?.status ?? 'unreleased',
+        start_date: data.startDate !== undefined ? isoDate(data.startDate) : found?.start_date ?? null,
+        release_date: data.releaseDate !== undefined ? isoDate(data.releaseDate) : found?.release_date ?? null,
+      };
+      if (found) await tx.project_versions.update({ where: { id: found.id }, data: vals });
+      else await tx.project_versions.create({ data: vals });
       return;
     }
     case 'tasks': {
@@ -764,8 +993,17 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
       if (remove) { await tx.tasks.deleteMany({ where }); return; }
       const found = await tx.tasks.findFirst({ where });
       const projectId = (await resolveRid(tx, 'project', data.projectId)) ?? found?.project_id ?? null;
+      const projectChanged = found ? projectId !== found.project_id : false;
       const assignee = await resolveUser(data.assigneeId);
       const creator = await resolveUser(data.createdBy);
+      const epicInput = data.epicId !== undefined ? data.epicId : projectChanged ? '' : undefined;
+      const sprintInput = data.sprintId !== undefined ? data.sprintId : projectChanged ? '' : undefined;
+      const componentInput = data.componentId !== undefined ? data.componentId : projectChanged ? '' : undefined;
+      const versionInput = data.fixVersionId !== undefined ? data.fixVersionId : projectChanged ? '' : undefined;
+      const epicId = epicInput !== undefined ? await resolveRid(tx, 'task', epicInput) : found?.epic_id ?? null;
+      const sprintId = sprintInput !== undefined ? await resolveRid(tx, 'sprint', sprintInput) : found?.sprint_id ?? null;
+      const componentId = componentInput !== undefined ? await resolveRid(tx, 'component', componentInput) : found?.component_id ?? null;
+      const fixVersionId = versionInput !== undefined ? await resolveRid(tx, 'version', versionInput) : found?.fix_version_id ?? null;
       const vals: any = {
         workspace_id: wsId, rid, project_id: projectId,
         title: str(data.title) || 'Tugas', description: str(data.description),
@@ -773,6 +1011,10 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
         assignee_id: assignee, due_date: isoDate(data.dueDate), start_date: isoDate(data.startDate),
         position: num(data.position) ?? 0, num: num(data.num), label: str(data.label),
         estimated_hours: num(data.estimatedHours), is_milestone: bool(data.isMilestone),
+        type: data.type !== undefined ? issueType(data.type) : found?.type ?? 'task',
+        epic_id: epicId, sprint_id: sprintId,
+        story_points: data.storyPoints !== undefined ? num(data.storyPoints) : found?.story_points ?? null,
+        component_id: componentId, fix_version_id: fixVersionId,
         created_by: creator ?? found?.created_by ?? uid, parent_task_id: null,
         completed_at: isoTime(data.completedAt) ? new Date(isoTime(data.completedAt)!) : null,
       };
@@ -833,6 +1075,8 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
         object_type: str(data.taskId) ? 'task' : str(data.projectId) ? 'project' : null,
         object_id: null, task_rid: str(data.taskId), project_rid: str(data.projectId),
         created_at: date(data.createdAt) ?? new Date(),
+        ...(data.meta !== undefined && data.meta && typeof data.meta === 'object' && !Array.isArray(data.meta)
+          ? { meta_json: JSON.stringify(data.meta) } : {}),
       };
       if (aid) {
         const found = await tx.audit_logs.findUnique({ where: { id: aid } });
@@ -976,10 +1220,35 @@ export async function applyChange(tx: Tx, wsId: bigint, user: AuthenticatedUser,
       const where = { workspace_id: wsId, rid };
       if (remove) { await tx.automation_rules.deleteMany({ where }); return; }
       const found = await tx.automation_rules.findFirst({ where });
+      const prev = parseJson(found?.action_json);
+      const triggerValue = data.triggerValue !== undefined
+        ? str(data.triggerValue)
+        : prev.value !== undefined ? str(prev.value) : str(prev.triggerValue);
+      const actionValue = data.actionValue !== undefined ? str(data.actionValue) : str(prev.actionValue);
+      let conditionJson: string | null = found?.condition_json ?? null;
+      if (data.condition !== undefined) {
+        const c = asObj(data.condition);
+        const cond: Obj = {};
+        if (str(c.projectId)) cond.projectId = str(c.projectId);
+        if (str(c.priority)) cond.priority = str(c.priority);
+        if (str(c.type)) cond.type = str(c.type);
+        conditionJson = Object.keys(cond).length ? JSON.stringify(cond) : null;
+      }
+      const projectId = data.projectId !== undefined
+        ? await resolveRid(tx, 'project', data.projectId)
+        : found?.project_id ?? null;
       const vals = {
-        workspace_id: wsId, rid, name: str(data.name), trigger_type: str(data.trigger) || 'status_changed',
-        action_json: JSON.stringify({ action: str(data.action), value: str(data.triggerValue) }),
-        is_active: bool(data.isActive), run_count: num(data.runCount) ?? 0, created_by: uid,
+        workspace_id: wsId, rid,
+        name: str(data.name) ?? found?.name ?? 'Otomasi',
+        trigger_type: str(data.trigger) ?? found?.trigger_type ?? 'status_changed',
+        action_json: JSON.stringify({
+          action: str(data.action) ?? str(prev.action) ?? 'notify_assignee',
+          value: triggerValue ?? null,
+          ...(actionValue ? { actionValue } : {}),
+        }),
+        condition_json: conditionJson,
+        project_id: projectId,
+        is_active: bool(data.isActive), run_count: num(data.runCount) ?? 0, created_by: found?.created_by ?? uid,
       };
       if (found) await tx.automation_rules.update({ where: { id: found.id }, data: vals });
       else await tx.automation_rules.create({ data: vals });
@@ -1001,9 +1270,13 @@ export async function activeProjects(wsId: bigint): Promise<Map<string, Obj>> {
 }
 
 export async function domainCount(wsId: bigint): Promise<number> {
-  const [spaces, projects, tasks, comments, notifications, timeEntries, clients, deals, invoices, expenses, attendances, leaves, automations, activities] = await Promise.all([
+  const [spaces, projects, sprints, components, versions, savedFilters, tasks, comments, notifications, timeEntries, clients, deals, invoices, expenses, attendances, leaves, automations, activities] = await Promise.all([
     prisma.spaces.count({ where: { workspace_id: wsId, deleted_at: null } }),
     prisma.projects.count({ where: { workspace_id: wsId, deleted_at: null } }),
+    prisma.sprints.count({ where: { workspace_id: wsId, deleted_at: null } }),
+    prisma.project_components.count({ where: { workspace_id: wsId, deleted_at: null } }),
+    prisma.project_versions.count({ where: { workspace_id: wsId, deleted_at: null } }),
+    prisma.saved_filters.count({ where: { workspace_id: wsId, deleted_at: null } }),
     prisma.tasks.count({ where: { workspace_id: wsId, parent_task_id: null, deleted_at: null } }),
     prisma.task_comments.count({ where: { workspace_id: wsId, deleted_at: null } }),
     prisma.notifications.count({ where: { workspace_id: wsId } }),
@@ -1017,7 +1290,7 @@ export async function domainCount(wsId: bigint): Promise<number> {
     prisma.automation_rules.count({ where: { workspace_id: wsId } }),
     prisma.audit_logs.count({ where: { workspace_id: wsId } }),
   ]);
-  return spaces + projects + tasks + comments + notifications + timeEntries + clients + deals + invoices + expenses + attendances + leaves + automations + activities;
+  return spaces + projects + sprints + components + versions + savedFilters + tasks + comments + notifications + timeEntries + clients + deals + invoices + expenses + attendances + leaves + automations + activities;
 }
 
 export async function planContext(wsId: bigint) {

@@ -1,5 +1,6 @@
 import { prisma } from '../db';
 import type { Prisma } from '@prisma/client';
+import { ensurePermissionsCatalog, ensureWorkspaceRoles } from './authz';
 
 export const DEFAULT_PLANS: Array<{
   code: 'free' | 'pro' | 'business' | 'enterprise';
@@ -50,42 +51,51 @@ export const DEFAULT_MODULES = [
 export const LABELS = ['Ide', 'Dikerjakan', 'Review', 'Rampung', 'Desain', 'Bug'];
 export const PROJECT_VIEWS = ['kanban', 'list', 'calendar', 'timeline', 'table', 'docs'] as const;
 
-/** Pastikan tabel paket/modul berisi data bawaan. Aman dipanggil berkali-kali. */
+/** Pastikan tabel paket/modul berisi data bawaan. Aman dipanggil berkali-kali (hemat query). */
 export async function ensureDefaults(): Promise<void> {
-  for (const p of DEFAULT_PLANS) {
-    await prisma.plans.upsert({
-      where: { code: p.code },
-      create: {
+  await ensurePermissionsCatalog();
+  const [existingPlans, existingModules, existingSettings] = await Promise.all([
+    prisma.plans.findMany({ select: { id: true, code: true } }),
+    prisma.modules.findMany({ select: { id: true, code: true } }),
+    prisma.payment_settings.findUnique({ where: { id: 1 }, select: { id: true } }),
+  ]);
+  const planCodes = new Set(existingPlans.map((p) => p.code as string));
+  const missingPlans = DEFAULT_PLANS.filter((p) => !planCodes.has(p.code));
+  if (missingPlans.length) {
+    await prisma.plans.createMany({
+      data: missingPlans.map((p) => ({
         code: p.code, name: p.name,
         price_monthly: p.price_monthly, price_yearly: p.price_yearly,
         max_members: p.max_members, max_active_projects: p.max_active_projects,
         storage_bytes: p.storage_bytes, max_modules: p.max_modules,
         trial_days: p.trial_days, pro_modules: p.pro_modules,
         features_json: JSON.stringify(p.features), is_active: true,
-      },
-      update: {},
+      })),
     });
   }
-  for (const m of DEFAULT_MODULES) {
-    await prisma.modules.upsert({ where: { code: m.code }, create: { ...m, is_active: true }, update: {} });
+  const moduleCodes = new Set(existingModules.map((m) => m.code as string));
+  const missingModules = DEFAULT_MODULES.filter((m) => !moduleCodes.has(m.code));
+  if (missingModules.length) {
+    await prisma.modules.createMany({ data: missingModules.map((m) => ({ ...m, is_active: true })) });
   }
-  const plans = await prisma.plans.findMany({ select: { id: true, code: true } });
-  const modules = await prisma.modules.findMany({ select: { id: true, code: true } });
-  for (const p of plans) {
-    const allowed = p.code === 'free' ? [] : modules;
-    for (const m of allowed) {
-      await prisma.plan_modules.upsert({
-        where: { plan_id_module_id: { plan_id: p.id, module_id: m.id } },
-        create: { plan_id: p.id, module_id: m.id },
-        update: {},
-      });
+  const plans = missingPlans.length ? await prisma.plans.findMany({ select: { id: true, code: true } }) : existingPlans;
+  const modules = missingModules.length ? await prisma.modules.findMany({ select: { id: true, code: true } }) : existingModules;
+  if (missingPlans.length || missingModules.length) {
+    const existingPairs = await prisma.plan_modules.findMany({ select: { plan_id: true, module_id: true } });
+    const pairSet = new Set(existingPairs.map((p) => `${p.plan_id}:${p.module_id}`));
+    const rows: Array<{ plan_id: bigint; module_id: bigint }> = [];
+    for (const p of plans) {
+      const allowed = p.code === 'free' ? [] : modules;
+      for (const m of allowed) {
+        const key = `${p.id}:${m.id}`;
+        if (!pairSet.has(key)) rows.push({ plan_id: p.id, module_id: m.id });
+      }
     }
+    if (rows.length) await prisma.plan_modules.createMany({ data: rows, skipDuplicates: true });
   }
-  await prisma.payment_settings.upsert({
-    where: { id: 1 },
-    create: { id: 1, merchant_name: '', instructions: '', unique_code_enabled: true },
-    update: {},
-  });
+  if (!existingSettings) {
+    await prisma.payment_settings.create({ data: { id: 1, merchant_name: '', instructions: '', unique_code_enabled: true } });
+  }
 }
 
 export async function planIdFor(code: 'free' | 'pro' | 'business' | 'enterprise'): Promise<bigint> {
@@ -109,13 +119,17 @@ export async function createWorkspace(
   const ws = await tx.workspaces.create({
     data: { name, slug, owner_id: ownerId, plan_id: planId, rev: 0 },
   });
-  await tx.workspace_members.create({ data: { workspace_id: ws.id, user_id: ownerId, role, joined_at: new Date() } });
-  for (const name of LABELS) {
-    await tx.task_labels.upsert({
-      where: { workspace_id_name: { workspace_id: ws.id, name } },
-      create: { workspace_id: ws.id, name, color: '#0F9D8A' },
-      update: {},
-    });
-  }
+  const roles = await ensureWorkspaceRoles(tx, ws.id);
+  await tx.workspace_members.create({
+    data: {
+      workspace_id: ws.id, user_id: ownerId, role,
+      role_id: roles.get(role) ?? null,
+      joined_at: new Date(),
+    },
+  });
+  await tx.task_labels.createMany({
+    data: LABELS.map((label) => ({ workspace_id: ws.id, name: label, color: '#0F9D8A' })),
+    skipDuplicates: true,
+  });
   return { id: ws.id, slug: ws.slug };
 }

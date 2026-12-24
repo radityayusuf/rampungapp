@@ -2,10 +2,11 @@ import { Response } from 'express';
 import { prisma } from '../db';
 import { AuthRequest } from '../types';
 import { isStr, parseId } from '../validation';
+import { hasPermission } from '../services/authz';
 
 /** Tipe tampilan di UI ↔ enum DB (kalender/tabel memakai nama Indonesia di UI). */
-const UI_TO_DB = { kanban: 'kanban', list: 'list', kalender: 'calendar', timeline: 'timeline', tabel: 'table', docs: 'docs' } as const;
-const DB_TO_UI: Record<string, keyof typeof UI_TO_DB> = { kanban: 'kanban', list: 'list', calendar: 'kalender', timeline: 'timeline', table: 'tabel', docs: 'docs' };
+const UI_TO_DB = { kanban: 'kanban', list: 'list', kalender: 'calendar', timeline: 'timeline', tabel: 'table', docs: 'docs', backlog: 'backlog' } as const;
+const DB_TO_UI: Record<string, keyof typeof UI_TO_DB> = { kanban: 'kanban', list: 'list', calendar: 'kalender', timeline: 'timeline', table: 'tabel', docs: 'docs', backlog: 'backlog' };
 
 type DbViewType = (typeof UI_TO_DB)[keyof typeof UI_TO_DB];
 const dbTypeOf = (v: unknown): DbViewType | null => {
@@ -25,15 +26,27 @@ async function projectOf(req: AuthRequest) {
   const wsId = req.user?.workspace_id;
   const raw = String(req.params.id ?? '');
   if (!wsId || !raw) return null;
-  const include = { select: { id: true } } as const;
+  const include = { select: { id: true, owner_id: true } } as const;
   const id = parseId(raw);
-  return id
-    ? prisma.projects.findFirst({ where: { id, workspace_id: wsId }, ...include })
-    : prisma.projects.findFirst({ where: { rid: raw.slice(0, 100), workspace_id: wsId }, ...include });
+  const project = id
+    ? await prisma.projects.findFirst({ where: { id, workspace_id: wsId }, ...include })
+    : await prisma.projects.findFirst({ where: { rid: raw.slice(0, 100), workspace_id: wsId }, ...include });
+  if (!project) return null;
+  if ((hasPermission(req.user, 'proyek.scope_assigned') || req.user?.project_scoped === true) && req.user?.role !== 'owner' && project.owner_id !== req.user?.id) {
+    const pm = await prisma.project_members.findUnique({
+      where: { project_id_user_id: { project_id: project.id, user_id: req.user!.id } },
+      select: { id: true },
+    });
+    if (!pm) return null;
+  }
+  return project;
 }
+
+const denyView = (res: Response) => res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin melihat proyek.' });
 
 /** Daftar tampilan tersimpan per proyek, tampilan yang terakhir dipakai paling dulu. */
 export async function list(req: AuthRequest, res: Response): Promise<void> {
+  if (!hasPermission(req.user, 'proyek.view')) return void denyView(res);
   const project = await projectOf(req);
   if (!project) { res.status(404).json({ message: 'Proyek tidak ditemukan.' }); return; }
   const rows = await prisma.project_views.findMany({ where: { project_id: project.id }, orderBy: { updated_at: 'desc' } });
@@ -42,6 +55,7 @@ export async function list(req: AuthRequest, res: Response): Promise<void> {
 
 /** Ingat tampilan (dan konfigurasi filternya) sebagai tampilan terakhir proyek. */
 export async function remember(req: AuthRequest, res: Response): Promise<void> {
+  if (!hasPermission(req.user, 'proyek.view')) return void denyView(res);
   const project = await projectOf(req);
   if (!project) { res.status(404).json({ message: 'Proyek tidak ditemukan.' }); return; }
   const type = dbTypeOf(req.body?.type);
@@ -66,6 +80,7 @@ export async function remember(req: AuthRequest, res: Response): Promise<void> {
 }
 
 export async function remove(req: AuthRequest, res: Response): Promise<void> {
+  if (!hasPermission(req.user, 'proyek.view')) return void denyView(res);
   const project = await projectOf(req);
   if (!project) { res.status(404).json({ message: 'Proyek tidak ditemukan.' }); return; }
   const id = parseId(req.params.viewId);

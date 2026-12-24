@@ -4,6 +4,7 @@ import { GlobalModals } from './components/Modals';
 import { Toasts } from './components/ui';
 import { LogoMark, LogoWordmark } from './components/Logo';
 import { Toaster } from 'react-hot-toast';
+import { ShieldCheck } from 'lucide-react';
 import { ConfirmHost } from './components/Confirm';
 // Komponen halaman punya props berbeda-beda, jadi tipe props di sini sengaja longgar.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -41,6 +42,32 @@ const TITLES: Record<string, string> = {
 
 const Loading: React.FC = () => <div className="flex min-h-[40vh] items-center justify-center text-sm text-arang-muted" role="status">Memuat...</div>;
 
+const AccessDenied: React.FC<{ note?: string }> = ({ note }) => (
+  <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-6 text-center">
+    <ShieldCheck size={34} className="text-arang-muted" />
+    <h1 className="m-0 text-xl font-bold">Akses ditolak</h1>
+    <p className="m-0 max-w-md text-sm text-arang-muted">{note ?? 'Peran Anda di workspace ini tidak memiliki izin untuk membuka halaman tersebut. Hubungi Pemilik workspace untuk mengubah akses peran.'}</p>
+    <a className="btn btn-primary mt-2" href="#/beranda">Ke Beranda</a>
+  </div>
+);
+
+/** Izin halaman yang dibutuhkan tiap rute workspace (selain halaman profil/pengaturan pribadi). */
+const PAGE_PERMISSION: Partial<Record<string, string>> = {
+  beranda: 'beranda.view',
+  'tugas-saya': 'tugas_saya.view',
+  inbox: 'inbox.view',
+  dashboard: 'proyek.view',
+  tugas: 'proyek.view',
+  space: 'proyek.view',
+  time: 'waktu.view',
+  crm: 'crm.view',
+  keuangan: 'keuangan.view',
+  sdm: 'sdm.view',
+  otomasi: 'otomasi.view',
+  template: 'template.view',
+  integrasi: 'integrasi.view',
+};
+
 const NotFound: React.FC = () => (
   <div className="flex min-h-screen flex-col items-center justify-center gap-3 px-6 text-center">
     <span className="text-5xl font-extrabold" style={{ color: '#0B7A6B' }}>404</span>
@@ -70,7 +97,7 @@ const AppToaster: React.FC = () => (
 
 export const App: React.FC = () => {
   const route = useRoute();
-  const { loggedIn, booting, account } = useApp();
+  const { loggedIn, booting, account, can } = useApp();
   const isSuper = account?.is_superadmin === true;
   const isPublic = route.page === 'landing' || route.page === 'login' || route.page === 'gabung' || route.page === 'portal' || route.page === 'lupa' || route.page === 'reset';
 
@@ -98,7 +125,9 @@ export const App: React.FC = () => {
     case 'notfound': return <NotFound />;
     case 'landing': return <Suspense fallback={<Loading />}><Landing /><AppToaster /></Suspense>;
     case 'login': return <Suspense fallback={<Loading />}><Login mode={route.mode} /><AppToaster /></Suspense>;
-    case 'gabung': return <Suspense fallback={<Loading />}><Login mode="daftar" invite={route.token} /><AppToaster /></Suspense>;
+    case 'gabung': return loggedIn
+      ? <Suspense fallback={<Loading />}><JoinPage token={route.token} /><AppToaster /></Suspense>
+      : <Suspense fallback={<Loading />}><Login mode="daftar" invite={route.token} /><AppToaster /></Suspense>;
     case 'portal': return <Suspense fallback={<Loading />}><PortalPage token={route.token} /></Suspense>;
     case 'lupa': return <Suspense fallback={<Loading />}><ForgotPage /></Suspense>;
     case 'reset': return <Suspense fallback={<Loading />}><ResetPage token={route.token} email={route.email} /><AppToaster /></Suspense>;
@@ -115,13 +144,26 @@ export const App: React.FC = () => {
     case 'keuangan': body = <FinancePage />; break;
     case 'sdm': body = <SdmPage />; break;
     case 'pengaturan': body = <SettingsPage />; break;
-    case 'anggota': body = <MembersPage />; break;
+    case 'anggota':
+      if (route.tab === 'peran') {
+        body = (can('peran.manage') || can('anggota.view'))
+          ? <MembersPage />
+          : <AccessDenied note="Halaman Peran & akses membutuhkan izin mengelola peran atau melihat anggota." />;
+      } else {
+        body = can('anggota.view') ? <MembersPage /> : <AccessDenied note="Halaman Anggota membutuhkan izin melihat anggota." />;
+      }
+      break;
     case 'otomasi': body = <AutomationPage />; break;
     case 'space': body = <SpacesPage />; break;
     case 'template': body = <TemplatesPage />; break;
     case 'integrasi': body = <IntegrationsPage />; break;
   }
   if (!loggedIn) return null;
+
+  const neededPerm = PAGE_PERMISSION[route.page];
+  if (neededPerm && !can(neededPerm)) {
+    body = <AccessDenied />;
+  }
 
   return (
     <>

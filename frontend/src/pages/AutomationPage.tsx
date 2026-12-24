@@ -1,29 +1,22 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Trash2, Zap } from 'lucide-react';
 import { useApp } from '../store/AppContext';
-import { Field, PageHeader, Pill } from '../components/ui';
-import { STATUS, STATUS_ORDER } from '../lib/meta';
-import type { AutomationAction, AutomationTrigger, TaskStatus } from '../types';
-import { Select } from '../components/Select';
+import { PageHeader, Pill } from '../components/ui';
+import { AutomationForm } from '../components/AutomationForm';
+import { ISSUE_TYPE, PRIORITY, automationActionText, automationTriggerText } from '../lib/meta';
 import { confirmDialog } from '../components/Confirm';
+import type { AutomationRule } from '../types';
 
-const ACTION_LABEL: Record<AutomationAction, string> = {
-  notify_assignee: 'kabari penanggung jawab',
-  notify_whatsapp: 'kirim pengingat WhatsApp',
-  notify_client: 'kabari klien lewat WhatsApp',
-  set_priority_high: 'naikkan prioritas ke Tinggi',
-};
-const isWa = (a: AutomationAction) => a === 'notify_whatsapp' || a === 'notify_client';
-const waOff = (integrations: any, t: AutomationTrigger) => !integrations?.whatsapp.configured || t === 'due_soon';
-const trigLabel = (t: AutomationTrigger, v?: TaskStatus) => (t === 'status_changed' ? `Status berubah ke ${STATUS[v ?? 'done'].label}` : t === 'task_created' ? 'Tugas dibuat' : 'Tenggat besok');
+const isWa = (a: string) => a === 'notify_whatsapp' || a === 'notify_client';
+const waOff = (integrations: any, t: string) => !integrations?.whatsapp.configured || t === 'due_soon';
 
 /** Halaman otomasi: aturan "jika … maka" untuk workspace. */
 export const AutomationPage: React.FC = () => {
-  const { automations, addAutomation, toggleAutomation, deleteAutomation, integrations, workspace, canManage, setModal } = useApp();
-  const [f, setF] = useState({ trigger: 'status_changed' as AutomationTrigger, triggerValue: 'done' as TaskStatus, action: 'notify_assignee' as AutomationAction });
+  const { automations, toggleAutomation, deleteAutomation, integrations, workspace, can, setModal, projects } = useApp();
+  const canManage = can('otomasi.manage');
 
   if (!canManage) {
-    return <div className="flex flex-col gap-5 px-4 py-6 sm:px-8"><PageHeader eyebrow="Workspace" title="Otomasi" /><section className="card p-5 text-[13px] text-arang-muted">Hanya pemilik atau admin yang dapat mengatur otomasi.</section></div>;
+    return <div className="flex flex-col gap-5 px-4 py-6 sm:px-8"><PageHeader eyebrow="Workspace" title="Otomasi" /><section className="card p-5 text-[13px] text-arang-muted">Peran Anda tidak memiliki izin mengatur otomasi.</section></div>;
   }
   if (workspace.plan === 'gratis') {
     return (
@@ -37,8 +30,15 @@ export const AutomationPage: React.FC = () => {
     );
   }
 
-  const off = waOff(integrations, f.trigger);
-  const actions = (Object.keys(ACTION_LABEL) as AutomationAction[]).filter((k) => !isWa(k) || !off);
+  const projectName = (id?: string) => projects.find((p) => p.id === id)?.name;
+  const conditionText = (a: AutomationRule): string => {
+    const parts: string[] = [];
+    if (a.projectId) parts.push(`proyek ${projectName(a.projectId) ?? 'tertentu'}`);
+    if (a.condition?.projectId) parts.push(`proyek ${projectName(a.condition.projectId) ?? 'tertentu'}`);
+    if (a.condition?.priority) parts.push(`prioritas ${PRIORITY[a.condition.priority].label}`);
+    if (a.condition?.type) parts.push(`jenis ${ISSUE_TYPE[a.condition.type].label}`);
+    return parts.length ? ` · syarat: ${parts.join(', ')}` : '';
+  };
 
   return (
     <div className="flex flex-col gap-5 px-4 py-6 sm:px-8">
@@ -54,7 +54,11 @@ export const AutomationPage: React.FC = () => {
             <div key={a.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-line-soft py-3 first:border-0 first:pt-0">
               <div className="flex min-w-0 flex-col gap-0.5">
                 <span className="text-sm font-bold">{a.name}</span>
-                <span className="text-xs text-arang-muted">Jalan {a.runCount} kali{isWa(a.action) && waOff(integrations, a.trigger) ? ' · dilewati selama WhatsApp belum aktif' : ''}</span>
+                <span className="text-xs text-arang-muted">
+                  {automationTriggerText(a.trigger, a.triggerValue)} → {automationActionText(a.action, a.actionValue)}
+                  {conditionText(a)} · jalan {a.runCount} kali
+                  {isWa(a.action) && waOff(integrations, a.trigger) ? ' · dilewati selama WhatsApp belum aktif' : ''}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <Pill bg={a.isActive ? '#E3F3F0' : '#ECEEEA'} fg={a.isActive ? '#0B5F54' : '#3D4750'} className="font-bold">{a.isActive ? 'Aktif' : 'Nonaktif'}</Pill>
@@ -69,18 +73,7 @@ export const AutomationPage: React.FC = () => {
 
       <section className="card flex flex-col gap-3 p-5">
         <h2 className="card-title">Aturan baru: jika … maka</h2>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Jika" htmlFor="at"><Select id="at" className="input input-sm" value={f.trigger} onChange={(e) => { const trigger = e.target.value as AutomationTrigger; setF({ ...f, trigger, action: isWa(f.action) && waOff(integrations, trigger) ? 'notify_assignee' : f.action }); }}><option value="status_changed">Status berubah</option><option value="task_created">Tugas dibuat</option><option value="due_soon">Tenggat besok</option></Select></Field>
-          <Field label="Ke status" htmlFor="av"><Select id="av" className="input input-sm" disabled={f.trigger !== 'status_changed'} value={f.triggerValue} onChange={(e) => setF({ ...f, triggerValue: e.target.value as TaskStatus })}>{STATUS_ORDER.map((s) => <option key={s} value={s}>{STATUS[s].label}</option>)}</Select></Field>
-          <Field label="Maka" htmlFor="aa"><Select id="aa" className="input input-sm" value={f.action} onChange={(e) => setF({ ...f, action: e.target.value as AutomationAction })}>{actions.map((k) => <option key={k} value={k}>{ACTION_LABEL[k]}</option>)}</Select></Field>
-        </div>
-        <button
-          type="button"
-          className="btn btn-primary self-start"
-          onClick={() => addAutomation({ name: `${trigLabel(f.trigger, f.triggerValue)} · ${ACTION_LABEL[f.action]}`, trigger: f.trigger, triggerValue: f.trigger === 'status_changed' ? f.triggerValue : undefined, action: f.action })}
-        >
-          Simpan aturan
-        </button>
+        <AutomationForm />
       </section>
     </div>
   );

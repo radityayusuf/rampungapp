@@ -2,6 +2,7 @@ import { prisma } from '../db';
 import { broadcastSync } from '../socket';
 import { addMonths, isPlan } from './plans';
 import { planCodeOf } from './workspacePlan';
+import { ensurePlanModules } from './workspaceModules';
 
 export type PaymentRow = NonNullable<Awaited<ReturnType<typeof prisma.payments.findUnique>>>;
 
@@ -99,6 +100,9 @@ export async function approvePayment(id: bigint, reviewerId: bigint, note?: stri
           data: { plan_id: plan.id, plan_until: addMonths(base, meta.months), rev: { increment: 1 } },
         });
         rev = Number(updated.rev);
+        if (isPlan(meta.plan) && meta.plan !== current) {
+          await ensurePlanModules(tx, ws.id, meta.plan);
+        }
       }
     }
     return { ok: true as const, pay: (await tx.payments.findUnique({ where: { id } }))!, rev };

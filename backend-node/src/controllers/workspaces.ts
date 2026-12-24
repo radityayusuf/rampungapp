@@ -7,19 +7,20 @@ import { bumpRev } from '../services/rev';
 import {
   MAX_OWNED_WORKSPACES,
   createUserWorkspace,
-  effectiveRole,
   leaveWorkspace,
   membershipOf,
   workspacesOf,
 } from '../services/membership';
+import { resolveMemberAccess } from '../services/authz';
 
 async function list(req: AuthRequest) {
   const user = req.user!;
   const rows = await workspacesOf(user.id);
-  return rows.map(({ workspace: w, role, members }) => ({
+  return rows.map(({ workspace: w, role, roleName, members }) => ({
     id: Number(w.id),
     name: w.name,
-    role: effectiveRole(user, role),
+    role,
+    role_name: roleName,
     plan: planCodeOf(w),
     members,
     current: w.id === BigInt(user.workspace_id!),
@@ -40,7 +41,9 @@ export async function createWorkspaceCtrl(req: AuthRequest, res: Response): Prom
     res.status(422).json({ message: 'Nama workspace harus diisi (maksimal 100 karakter).' });
     return;
   }
-  const owned = await prisma.workspace_members.count({ where: { user_id: user.id, role: 'owner' } });
+  const owned = await prisma.workspace_members.count({
+    where: { user_id: user.id, OR: [{ role_ref: { key: 'owner' } }, { role_id: null, role: 'owner' }] },
+  });
   if (owned >= MAX_OWNED_WORKSPACES) {
     res.status(422).json({ message: `Satu akun maksimal memiliki ${MAX_OWNED_WORKSPACES} workspace.` });
     return;
@@ -70,7 +73,8 @@ export async function leaveWorkspaceCtrl(req: AuthRequest, res: Response): Promi
     res.status(404).json({ message: 'Workspace tidak ditemukan.' });
     return;
   }
-  if (m.role === 'owner') {
+  const access = await resolveMemberAccess(m);
+  if (access.isOwner) {
     res.status(422).json({ message: 'Pemilik tidak bisa keluar dari workspace miliknya.' });
     return;
   }

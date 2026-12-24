@@ -5,7 +5,7 @@ import { go, href } from '../store/router';
 import { fmtDate } from '../lib/format';
 import { Field, Modal } from './ui';
 
-const ROLE: Record<string, string> = { owner: 'Pemilik', superadmin: 'Pemilik', admin: 'Admin', member: 'Anggota' };
+const ROLE: Record<string, string> = { owner: 'Pemilik', admin: 'Pengelola', member: 'Anggota', finance: 'Keuangan', viewer: 'Klien' };
 const PLAN: Record<string, string> = { gratis: 'Gratis', pro: 'Pro', bisnis: 'Bisnis', enterprise: 'Enterprise' };
 const TILE = ['#0B7A6B', '#1D5FA8', '#6B46C1', '#B4530B', '#0F9D8A', '#9A3F0B'];
 const tileColor = (id: number) => TILE[id % TILE.length];
@@ -20,14 +20,15 @@ const Tile: React.FC<{ id: number; name: string; size?: number }> = ({ id, name,
  * buat workspace baru, dan keluar dari workspace yang bukan milik sendiri.
  */
 export const WorkspaceSwitcher: React.FC<{ onDone?: () => void }> = ({ onDone }) => {
-  const { workspace, account, workspaces, refreshWorkspaces, switchWorkspace, createWorkspace, leaveWorkspace, setModal, me } = useApp();
+  const { workspace, account, workspaces, refreshWorkspaces, switchWorkspace, createWorkspace, leaveWorkspace, setModal, me, can } = useApp();
+  const canBilling = can('langganan.manage');
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<number | 'leave' | null>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const ref = useRef<HTMLDivElement>(null);
   const plan = PLAN[workspace.plan] ?? workspace.plan;
-  const isOwner = me.role === 'owner' || me.role === 'superadmin';
+  const isOwner = me.role === 'owner';
   const currentId = account?.workspace_id ?? 0;
 
   // Selalu segar saat dibuka (mis. undangan yang baru diterima di tab lain).
@@ -78,14 +79,14 @@ export const WorkspaceSwitcher: React.FC<{ onDone?: () => void }> = ({ onDone })
             {workspaces.map((w) => (
               <button key={w.id} type="button" role="menuitemradio" aria-checked={w.id === currentId} disabled={busy !== null} onClick={() => pick(w.id)} className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left hover:bg-canvas disabled:cursor-wait">
                 <Tile id={w.id} name={w.name} size={30} />
-                <span className="min-w-0 flex-1 leading-tight"><span className="block truncate text-[13.5px] font-semibold text-arang">{w.name}</span><span className="block truncate text-xs text-arang-muted">{ROLE[w.role] ?? w.role} · {PLAN[w.plan] ?? w.plan} · {w.members} anggota</span></span>
+                <span className="min-w-0 flex-1 leading-tight"><span className="block truncate text-[13.5px] font-semibold text-arang">{w.name}</span><span className="block truncate text-xs text-arang-muted">{w.role_name ?? ROLE[w.role] ?? w.role} · {PLAN[w.plan] ?? w.plan} · {w.members} anggota</span></span>
                 {busy === w.id ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-brand border-t-transparent" /> : w.id === currentId && <Check size={16} className="shrink-0 text-brand" />}
               </button>
             ))}
           </div>
           <div className="my-1 border-t border-line-soft" />
           <button type="button" role="menuitem" onClick={() => { setOpen(false); setCreating(true); }} className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left text-[13.5px] text-arang hover:bg-canvas"><Plus size={15} />Buat workspace baru</button>
-          <button type="button" role="menuitem" onClick={() => { setOpen(false); setModal('pricing'); onDone?.(); }} className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left text-[13.5px] text-arang hover:bg-canvas"><Store size={15} />Kelola paket workspace ini</button>
+          {canBilling && <button type="button" role="menuitem" onClick={() => { setOpen(false); setModal('pricing'); onDone?.(); }} className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left text-[13.5px] text-arang hover:bg-canvas"><Store size={15} />Kelola paket workspace ini</button>}
           {!isOwner && <button type="button" role="menuitem" disabled={busy !== null} onClick={leave} className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left text-[13.5px] text-danger hover:bg-danger-soft"><LogOut size={15} />{busy === 'leave' ? 'Keluar…' : 'Keluar dari workspace ini'}</button>}
         </div>
       )}

@@ -276,14 +276,14 @@ const InvoicePreview: React.FC<{ invoice: Invoice; onEdit: () => void; onCompany
 
 /* ---------------- Halaman ---------------- */
 export const FinancePage: React.FC = () => {
-  const { workspace, invoices, clients, projects, expenses, deleteExpense, setModal, canManage } = useApp();
+  const { workspace, invoices, clients, projects, expenses, deleteExpense, setModal, can } = useApp();
   const [sel, setSel] = useState<string | null>(null);
   const [form, setForm] = useState<{ invoice?: Invoice } | null>(null);
   const [exp, setExp] = useState<{ expense?: Expense } | null>(null);
   const [company, setCompany] = useState(false);
   const [allExp, setAllExp] = useState(false);
   if (!workspace.enabledModules.finance) return <div className={shell}><Empty title="Modul Keuangan belum aktif" text="Aktifkan lewat Toko modul. Modul bisnis hanya muncul saat dibutuhkan."><button type="button" className="btn btn-primary mt-2" onClick={async () => setModal('modules')}>Buka Toko modul</button></Empty></div>;
-  if (!canManage) return <div className={shell}><Empty title="Akses terbatas" text="Modul ini hanya untuk pemilik dan admin workspace." /></div>;
+  if (!can('keuangan.view')) return <div className={shell}><Empty title="Akses terbatas" text="Peran Anda tidak memiliki izin melihat data keuangan." /></div>;
 
   const nameOf = (i: Invoice) => i.billTo?.company ?? clients.find((c) => c.id === i.clientId)?.company ?? 'Klien dihapus';
   const sum = (list: Invoice[]) => list.reduce((s, i) => s + invoiceTotal(i), 0);

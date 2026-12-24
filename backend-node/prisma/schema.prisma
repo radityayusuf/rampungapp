@@ -33,6 +33,7 @@ enum ProjectStatus {
 enum ProjectMemberRole {
   manager
   member
+  viewer
 }
 
 enum ProjectViewType {
@@ -42,6 +43,7 @@ enum ProjectViewType {
   timeline
   table
   docs
+  backlog
 }
 
 enum TaskPriority {
@@ -137,6 +139,8 @@ model users {
   audit_logs audit_logs[]
   notifications notifications[] @relation("NotificationUser")
   acted_notifications notifications[] @relation("NotificationActor")
+  platform_admin platform_admins? @relation("PlatformAdminUser")
+  platform_grants platform_admins[] @relation("PlatformAdminGrantor")
   @@index([is_superadmin], map: "users_is_superadmin_index")
   @@map("users")
 }
@@ -185,6 +189,7 @@ model workspaces {
   owner users @relation("WorkspaceOwner", fields: [owner_id], references: [id], onDelete: Restrict)
   plan plans @relation(fields: [plan_id], references: [id], onDelete: Restrict)
   members workspace_members[]
+  roles roles[]
   member_snapshots member_snapshots[]
   invitations invites[]
   projects projects[]
@@ -213,6 +218,10 @@ model workspaces {
   audit_logs audit_logs[]
   spaces spaces[]
   attendances attendances[]
+  sprints sprints[]
+  saved_filters saved_filters[]
+  project_components project_components[]
+  project_versions project_versions[]
 
   @@index([owner_id], map: "workspaces_owner_id_index")
   @@index([plan_id], map: "workspaces_plan_id_index")
@@ -223,15 +232,21 @@ model workspace_members {
   id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
   workspace_id BigInt    @db.UnsignedBigInt
   user_id      BigInt    @db.UnsignedBigInt
+  // Kolom lama (enum) dipertahankan sementara untuk migrasi; otorisasi memakai role_id.
   role         Role      @default(member)
+  role_id      BigInt?   @db.UnsignedBigInt
+  /// true = diundang ke proyek tertentu; hanya melihat proyek tempat ia terdaftar di workspace ini.
+  project_scoped Boolean @default(false)
   joined_at    DateTime? @db.Timestamp(0)
   created_at   DateTime? @default(now()) @db.Timestamp(0)
   updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
 
   workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
   user users @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  role_ref roles? @relation(fields: [role_id], references: [id], onDelete: SetNull)
   @@unique([workspace_id, user_id], map: "workspace_members_workspace_id_user_id_unique")
   @@index([workspace_id, role], map: "workspace_members_workspace_id_role_index")
+  @@index([role_id], map: "workspace_members_role_id_index")
   @@map("workspace_members")
 }
 
@@ -241,6 +256,11 @@ model invites {
   workspace_id BigInt    @db.UnsignedBigInt
   email        String    @db.VarChar(190)
   role         InviteRole @default(member)
+  role_id      BigInt?   @db.UnsignedBigInt
+  /// Proyek tujuan yang dipilih pengundang; null = undangan hanya ke workspace.
+  project_id   BigInt?   @db.UnsignedBigInt
+  /// Peran proyek yang diberikan saat undangan diterima (manager/member/viewer).
+  project_role ProjectMemberRole?
   token        String    @unique @db.VarChar(64)
   invited_by   BigInt?   @db.UnsignedBigInt
   expires_at   DateTime  @db.Timestamp(0)
@@ -249,9 +269,87 @@ model invites {
   updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
 
   workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  role_ref roles? @relation(fields: [role_id], references: [id], onDelete: SetNull)
   @@index([workspace_id], map: "workspace_invitations_workspace_id_index")
   @@index([email], map: "workspace_invitations_email_index")
+  @@index([role_id], map: "workspace_invitations_role_id_index")
   @@map("workspace_invitations")
+}
+
+// ─── RBAC & Platform Admin ──────────────────────────────────────────────────
+
+model platform_admins {
+  id         BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  user_id    BigInt    @unique @db.UnsignedBigInt
+  granted_by BigInt?   @db.UnsignedBigInt
+  granted_at DateTime  @default(now()) @db.Timestamp(0)
+  revoked_at DateTime? @db.Timestamp(0)
+  note       String?   @db.VarChar(255)
+
+  user users @relation("PlatformAdminUser", fields: [user_id], references: [id], onDelete: Cascade)
+  grantor users? @relation("PlatformAdminGrantor", fields: [granted_by], references: [id], onDelete: SetNull)
+  @@map("platform_admins")
+}
+
+model permissions {
+  code        String  @id @db.VarChar(80)
+  page        String  @db.VarChar(40)
+  category    String  @db.VarChar(10)
+  label       String  @db.VarChar(120)
+  description String? @db.VarChar(255)
+  position    Int     @default(0) @db.UnsignedInt
+
+  roles role_permissions[]
+  @@map("permissions")
+}
+
+model roles {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  key          String    @db.VarChar(50)
+  name         String    @db.VarChar(80)
+  description  String?   @db.VarChar(255)
+  is_owner     Boolean   @default(false) @db.TinyInt
+  is_system    Boolean   @default(false) @db.TinyInt
+  position     Int       @default(0) @db.UnsignedInt
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+
+  workspace   workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  permissions role_permissions[]
+  members     workspace_members[]
+  invites     invites[]
+  @@unique([workspace_id, key], map: "roles_workspace_id_key_unique")
+  @@index([workspace_id], map: "roles_workspace_id_index")
+  @@map("roles")
+}
+
+model role_permissions {
+  role_id BigInt @db.UnsignedBigInt
+  code    String @db.VarChar(80)
+
+  role       roles       @relation(fields: [role_id], references: [id], onDelete: Cascade)
+  permission permissions @relation(fields: [code], references: [code], onDelete: Cascade)
+  @@id([role_id, code])
+  @@index([code], map: "role_permissions_code_index")
+  @@map("role_permissions")
+}
+
+model audit_events {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt?   @db.UnsignedBigInt
+  actor_id     BigInt?   @db.UnsignedBigInt
+  action       String    @db.VarChar(80)
+  target_type  String?   @db.VarChar(40)
+  target_id    String?   @db.VarChar(100)
+  meta_json    String?   @db.Text
+  ip           String?   @db.VarChar(64)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+
+  @@index([workspace_id, created_at], map: "audit_events_workspace_id_created_at_index")
+  @@index([actor_id, created_at], map: "audit_events_actor_id_created_at_index")
+  @@index([action, created_at], map: "audit_events_action_created_at_index")
+  @@map("audit_events")
 }
 
 model api_tokens {
@@ -337,6 +435,10 @@ model projects {
   client_id             String?       @map("client_id") @db.VarChar(100)
   portal_token          String?       @map("portal_token") @db.VarChar(64)
   client_portal_enabled Boolean       @default(false) @map("client_portal_enabled") @db.TinyInt
+  enable_epics          Boolean       @default(false) @map("enable_epics") @db.TinyInt
+  enable_sprints        Boolean       @default(false) @map("enable_sprints") @db.TinyInt
+  board_swimlane        String        @default("none") @map("board_swimlane") @db.VarChar(30)
+  wip_limits_json       String?       @map("wip_limits_json") @db.Text
   rid                   String?       @db.VarChar(100)
   created_at            DateTime?     @default(now()) @db.Timestamp(0)
   updated_at            DateTime?     @default(now()) @updatedAt @db.Timestamp(0)
@@ -348,6 +450,10 @@ model projects {
   members project_members[]
   views project_views[]
   tasks tasks[]
+  sprints sprints[]
+  saved_filters saved_filters[]
+  components project_components[]
+  versions project_versions[]
   attachments uploads[]
   time_entries time_entries[]
   expenses expenses[]
@@ -360,6 +466,101 @@ model projects {
   @@index([space_id], map: "projects_space_id_index")
   @@index([portal_token], map: "projects_portal_token_index")
   @@map("projects")
+}
+
+model sprints {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  project_id   BigInt    @db.UnsignedBigInt
+  rid          String?   @db.VarChar(100)
+  name         String    @db.VarChar(150)
+  goal         String?   @db.Text
+  start_date   String?   @map("start_date") @db.VarChar(10)
+  end_date     String?   @map("end_date") @db.VarChar(10)
+  status       String    @default("planned") @db.VarChar(20)
+  created_by   BigInt?   @db.UnsignedBigInt
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+  deleted_at   DateTime? @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  project   projects   @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  tasks     tasks[]
+
+  @@index([workspace_id], map: "sprints_workspace_id_index")
+  @@index([project_id], map: "sprints_project_id_index")
+  @@index([rid], map: "sprints_rid_index")
+  @@map("sprints")
+}
+
+model saved_filters {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  project_id   BigInt    @db.UnsignedBigInt
+  rid          String?   @db.VarChar(100)
+  name         String    @db.VarChar(150)
+  query_json   String    @map("query_json") @db.Text
+  is_shared    Boolean   @default(false) @map("is_shared") @db.TinyInt
+  view_type    String    @default("board") @map("view_type") @db.VarChar(20)
+  swimlane     String?   @db.VarChar(30)
+  created_by   BigInt?   @db.UnsignedBigInt
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+  deleted_at   DateTime? @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  project   projects   @relation(fields: [project_id], references: [id], onDelete: Cascade)
+
+  @@index([workspace_id], map: "saved_filters_workspace_id_index")
+  @@index([project_id], map: "saved_filters_project_id_index")
+  @@index([rid], map: "saved_filters_rid_index")
+  @@map("saved_filters")
+}
+
+model project_components {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  project_id   BigInt    @db.UnsignedBigInt
+  rid          String?   @db.VarChar(100)
+  name         String    @db.VarChar(120)
+  description  String?   @db.Text
+  lead_id      BigInt?   @db.UnsignedBigInt
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+  deleted_at   DateTime? @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  project   projects   @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  tasks     tasks[]
+
+  @@index([workspace_id], map: "project_components_workspace_id_index")
+  @@index([project_id], map: "project_components_project_id_index")
+  @@index([rid], map: "project_components_rid_index")
+  @@map("project_components")
+}
+
+model project_versions {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  workspace_id BigInt    @db.UnsignedBigInt
+  project_id   BigInt    @db.UnsignedBigInt
+  rid          String?   @db.VarChar(100)
+  name         String    @db.VarChar(150)
+  description  String?   @db.Text
+  status       String    @default("unreleased") @db.VarChar(20)
+  start_date   String?   @map("start_date") @db.VarChar(10)
+  release_date String?   @map("release_date") @db.VarChar(10)
+  created_at   DateTime? @default(now()) @db.Timestamp(0)
+  updated_at   DateTime? @default(now()) @updatedAt @db.Timestamp(0)
+  deleted_at   DateTime? @db.Timestamp(0)
+
+  workspace workspaces @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  project   projects   @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  tasks     tasks[]
+
+  @@index([workspace_id], map: "project_versions_workspace_id_index")
+  @@index([project_id], map: "project_versions_project_id_index")
+  @@index([rid], map: "project_versions_rid_index")
+  @@map("project_versions")
 }
 
 model project_members {
@@ -425,6 +626,12 @@ model tasks {
   start_date      String?      @db.VarChar(10)
   estimated_hours Decimal?     @db.Decimal(12, 2)
   is_milestone    Boolean      @default(false) @db.TinyInt
+  type            String       @default("task") @db.VarChar(20)
+  epic_id         BigInt?      @db.UnsignedBigInt
+  sprint_id       BigInt?      @db.UnsignedBigInt
+  story_points    Decimal?     @map("story_points") @db.Decimal(6, 2)
+  component_id    BigInt?      @map("component_id") @db.UnsignedBigInt
+  fix_version_id  BigInt?      @map("fix_version_id") @db.UnsignedBigInt
   created_by      BigInt?      @db.UnsignedBigInt
   rid             String?      @db.VarChar(100)
   created_at      DateTime?    @default(now()) @db.Timestamp(0)
@@ -435,6 +642,11 @@ model tasks {
   project projects? @relation(fields: [project_id], references: [id], onDelete: Cascade)
   parent tasks? @relation("TaskSubtasks", fields: [parent_task_id], references: [id], onDelete: Cascade)
   subtasks tasks[] @relation("TaskSubtasks")
+  epic tasks? @relation("TaskEpic", fields: [epic_id], references: [id], onDelete: SetNull)
+  epic_tasks tasks[] @relation("TaskEpic")
+  sprint sprints? @relation(fields: [sprint_id], references: [id], onDelete: SetNull)
+  component project_components? @relation(fields: [component_id], references: [id], onDelete: SetNull)
+  fix_version project_versions? @relation(fields: [fix_version_id], references: [id], onDelete: SetNull)
   comments task_comments[]
   attachments uploads[]
   dependencies task_dependencies[] @relation("TaskDependsOn")
@@ -447,6 +659,10 @@ model tasks {
   @@index([workspace_id], map: "tasks_workspace_id_index")
   @@index([project_id], map: "tasks_project_id_index")
   @@index([parent_task_id], map: "tasks_parent_task_id_index")
+  @@index([epic_id], map: "tasks_epic_id_index")
+  @@index([sprint_id], map: "tasks_sprint_id_index")
+  @@index([component_id], map: "tasks_component_id_index")
+  @@index([fix_version_id], map: "tasks_fix_version_id_index")
   @@index([assignee_id], map: "tasks_assignee_id_index")
   @@index([project_id, status], map: "tasks_project_id_status_index")
   @@index([due_date], map: "tasks_due_date_index")

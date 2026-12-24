@@ -1,14 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import type {
-  Activity, Attendance, AutomationRule, Client, Comment, Deal, DealStage, Expense, Invoice, LeaveRequest,
-  ModuleKey, Notification, Project, Space, Task, TaskStatus, TimeEntry, User, Workspace,
+  Activity, Attendance, AutomationRule, Client, Comment, Component, Deal, DealStage, Expense, Invoice, LeaveRequest,
+  ModuleKey, Notification, Priority, Project, ProjectVersion, SavedFilter, Space, Sprint, SprintStatus, Task, TaskStatus, TimeEntry, User, Workspace,
 } from '../types';
 import { getPlanCatalog } from '../lib/plans';
 import { addDays, buildTaskKeys, fmtClock, fmtDate, nextTaskNum, relDay, todayISO, uid, errMsg } from '../lib/format';
 import { TEMPLATES } from '../lib/templates';
 import type { TemplateTask } from '../lib/templates';
-import { PLAN_RANK, STATUS } from '../lib/meta';
+import { PLAN_RANK, STATUS, fieldLabel } from '../lib/meta';
 import { ApiError, api, clearToken, getToken, setToken, setActiveWorkspace, storedWorkspace } from '../lib/api';
 import type { ApiUser, ApiWorkspace, Change, IntegrationStatus, PullResult } from '../lib/api';
 import { prepareAvatar } from '../lib/image';
@@ -22,6 +22,10 @@ interface Data {
   members: User[];
   spaces: Space[];
   projects: Project[];
+  sprints: Sprint[];
+  components: Component[];
+  versions: ProjectVersion[];
+  savedFilters: SavedFilter[];
   tasks: Task[];
   comments: Comment[];
   activities: Activity[];
@@ -44,7 +48,7 @@ const initial = (): Data => ({
     storageUsedMB: 0, storageMaxMB: 0,
     enabledModules: { timeTracking: false, crm: false, finance: false, sdm: false, integrations: false, aiAssistant: false },
   },
-  members: [], spaces: [], projects: [], tasks: [], comments: [], activities: [], notifications: [], timeEntries: [],
+  members: [], spaces: [], projects: [], sprints: [], components: [], versions: [], savedFilters: [], tasks: [], comments: [], activities: [], notifications: [], timeEntries: [],
   clients: [], deals: [], invoices: [], expenses: [], attendances: [], leaves: [], automations: [],
   loggedIn: false,
 });
@@ -53,7 +57,7 @@ const GUEST: User = { id: '', name: 'Tamu', shortName: 'Tamu', initials: '?', co
 
 export type SyncStatus = 'idle' | 'saving' | 'saved' | 'error';
 
-const COLLECTIONS = ['workspace', 'members', 'spaces', 'projects', 'tasks', 'comments', 'activities', 'notifications', 'timeEntries', 'clients', 'deals', 'invoices', 'expenses', 'attendances', 'leaves', 'automations'] as const;
+const COLLECTIONS = ['workspace', 'members', 'spaces', 'projects', 'sprints', 'components', 'versions', 'savedFilters', 'tasks', 'comments', 'activities', 'notifications', 'timeEntries', 'clients', 'deals', 'invoices', 'expenses', 'attendances', 'leaves', 'automations'] as const;
 
 /** key "koleksi|id" -> JSON record. Dipakai untuk mendeteksi record yang berubah. */
 const snapshot = (d: Data) => {
@@ -82,13 +86,15 @@ const sameSnapshot = (a: Map<string, string>, b: Map<string, string> | null) => 
 };
 
 const PALETTE = ['#B4530B', '#0B7A6B', '#1D5FA8', '#6B46C1', '#9A3F0B', '#0F9D8A'];
-const ROLE_TITLE: Record<string, string> = { superadmin: 'Superadmin (Platform)', owner: 'Pemilik', admin: 'Admin', member: 'Anggota' };
+const FALLBACK_ROLE_TITLE: Record<string, string> = { owner: 'Pemilik', admin: 'Pengelola', member: 'Anggota', finance: 'Keuangan', viewer: 'Klien' };
 
 const memberFromAccount = (acc: ApiUser, idx: number): User => {
   const parts = acc.name.trim().split(/\s+/);
   return {
     id: `u${acc.id}`, name: acc.name, shortName: parts[0], initials: (parts[0][0] + (parts[1]?.[0] ?? parts[0][1] ?? '')).toUpperCase(),
-    color: PALETTE[idx % PALETTE.length], email: acc.email, role: acc.role, title: ROLE_TITLE[acc.role] ?? 'Anggota',
+    color: PALETTE[idx % PALETTE.length], email: acc.email, role: acc.role,
+    roleName: acc.role_name ?? FALLBACK_ROLE_TITLE[acc.role] ?? acc.role,
+    title: acc.role_name ?? FALLBACK_ROLE_TITLE[acc.role] ?? 'Anggota',
   };
 };
 
@@ -118,6 +124,10 @@ const emptyData = (acc: ApiUser): Data => {
     members: [me],
     spaces: [{ id: 'sp-1', name: 'Umum', description: 'Ruang kerja utama' }],
     projects: [],
+    sprints: [],
+    components: [],
+    versions: [],
+    savedFilters: [],
     tasks: [],
     comments: [],
     activities: [],
@@ -182,7 +192,19 @@ interface Ctx extends Data {
   loginGoogle: (params: { credential?: string; email?: string; name?: string; invite?: string }) => Promise<ApiUser>;
   registerServer: (name: string, email: string, password: string, invite?: string) => Promise<ApiUser>;
   resetPassword: (email: string, token: string, password: string) => Promise<void>;
-  canManage: boolean;
+  /** Apakah peran workspace saat ini memiliki kode izin tertentu (mis. "keuangan.manage"). */
+  can: (code: string) => boolean;
+  /** Daftar kode izin efektif workspace aktif (dari server). */
+  permissions: string[];
+  /** Peran efektif pengguna ini pada proyek (null = bukan anggota proyek). */
+  projectRoleOf: (projectId: string) => import('../types').ProjectRole | null;
+  /** Boleh mengerjakan tugas/komentar di proyek ini (izin workspace + bukan Penonton). */
+  canWorkProject: (projectId: string) => boolean;
+  /** Boleh mengubah pengaturan/menghapus proyek (izin workspace + Manajer). */
+  canManageProject: (projectId: string) => boolean;
+  /** Boleh menambah/mengubah peran anggota proyek (proyek.manage_members + Manajer). */
+  canManageProjectMembers: (projectId: string) => boolean;
+  isProjectViewer: (projectId: string) => boolean;
   logout: () => void;
 
   // task
@@ -194,6 +216,10 @@ interface Ctx extends Data {
   canDeleteTask: (t: Task) => boolean;
   deleteTask: (id: string) => boolean;
   moveTask: (id: string, status: TaskStatus) => void;
+  /** Ubah banyak tugas sekaligus (aksi massal); menghormati peran proyek dan batas WIP. */
+  bulkUpdateTasks: (ids: string[], patch: Partial<Task>) => void;
+  /** Hapus tugas yang boleh dihapus pengguna; mengembalikan jumlah yang terhapus. */
+  bulkDeleteTasks: (ids: string[]) => number;
   toggleSubtask: (taskId: string, subId: string) => void;
   addSubtask: (taskId: string, title: string) => void;
   deleteSubtask: (taskId: string, subId: string) => void;
@@ -213,6 +239,26 @@ interface Ctx extends Data {
   /** Proyek di dalamnya tetap ada dan pindah ke grup "Lainnya". */
   deleteSpace: (id: string) => void;
 
+  // sprint & backlog (hanya Manajer proyek untuk kelola sprint)
+  createSprint: (s: Omit<Sprint, 'id' | 'status' | 'createdBy'> & { status?: SprintStatus }) => Sprint | null;
+  updateSprint: (id: string, patch: Partial<Sprint>) => void;
+  deleteSprint: (id: string) => void;
+  startSprint: (id: string) => boolean;
+  completeSprint: (id: string) => void;
+
+  // komponen & versi rilis (hanya Manajer proyek)
+  createComponent: (c: Omit<Component, 'id'>) => Component | null;
+  updateComponent: (id: string, patch: Partial<Component>) => void;
+  deleteComponent: (id: string) => void;
+  createVersion: (v: Omit<ProjectVersion, 'id'>) => ProjectVersion | null;
+  updateVersion: (id: string, patch: Partial<ProjectVersion>) => void;
+  deleteVersion: (id: string) => void;
+
+  // filter tersimpan (menghormati peran proyek)
+  createSavedFilter: (f: Omit<SavedFilter, 'id' | 'createdBy'>) => SavedFilter | null;
+  updateSavedFilter: (id: string, patch: Partial<SavedFilter>) => void;
+  deleteSavedFilter: (id: string) => void;
+
   // timer
   timer: ActiveTimer | null;
   timerSeconds: number;
@@ -229,7 +275,7 @@ interface Ctx extends Data {
   canUseModule: (k: ModuleKey) => boolean;
 
   // crm
-  addClient: (c: Omit<Client, 'id'>) => Client;
+  addClient: (c: Omit<Client, 'id'>) => Client | null;
   updateClient: (id: string, patch: Partial<Client>) => void;
   /** false bila ditolak (bukan pemilik/admin, atau klien masih punya invoice). */
   deleteClient: (id: string) => boolean;
@@ -371,26 +417,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const meId = account ? `u${account.id}` : '';
   const me: User = useMemo(() => {
     const m = data.members.find((u) => u.id === meId) ?? (account ? memberFromAccount(account, data.members.length) : GUEST);
-    return account ? { ...m, role: account.role } : m;
+    return account ? { ...m, role: account.role, roleName: account.role_name ?? m.roleName } : m;
   }, [data.members, meId, account]);
   const user = useCallback(
     (id: string): User => data.members.find((u) => u.id === id) ?? (id === 'system' ? { id, name: 'Rampung', shortName: 'Rampung', initials: 'R', color: '#0F9D8A', email: '', role: 'member' } : undefined) ?? { id, name: 'Anggota lama', shortName: 'Anggota lama', initials: '?', color: '#8A949B', email: '', role: 'member' },
     [data.members],
   );
-  // Pemilik/admin boleh mengelola paket, modul, otomasi, keuangan, CRM, dan persetujuan cuti (sama dengan aturan server).
-  // Sama dengan server: superadmin berhak penuh di workspace-nya sendiri.
-  const canManage = me.role === 'owner' || me.role === 'admin' || me.role === 'superadmin';
-  const manage = () => {
-    if (canManage) return true;
-    notify('Hanya pemilik atau admin', 'Peran Anda (anggota) tidak bisa melakukan ini.');
+  // Izin berasal dari server (peran workspace → daftar kode izin). Tidak ada pengecekan nama peran di UI.
+  const permissionSet = useMemo(() => new Set(account?.permissions ?? []), [account]);
+  const can = useCallback((code: string) => permissionSet.has(code), [permissionSet]);
+  const requirePerm = useCallback((code: string, why = 'Peran Anda tidak memiliki izin untuk tindakan ini.') => {
+    if (permissionSet.has(code)) return true;
+    notify('Akses ditolak', why);
     return false;
-  };
+  }, [permissionSet, notify]);
+
+  // ---------- Peran tingkat proyek ----------
+  const projectRoleOf = useCallback((projectId: string): import('../types').ProjectRole | null => {
+    const p = data.projects.find((x) => x.id === projectId);
+    if (!p) return null;
+    if (p.myRole !== undefined) return p.myRole;
+    if (me.role === 'owner' || (p.ownerId && p.ownerId === me.id)) return 'manager';
+    if (Array.isArray(p.members) && p.members.length) return p.members.find((m) => m.userId === me.id)?.role ?? null;
+    if (Array.isArray(p.memberIds) && p.memberIds.length) return p.memberIds.includes(me.id) ? 'member' : null;
+    // Data lama tanpa informasi keanggotaan: perlakukan seperti sebelumnya (tidak dibatasi peran proyek).
+    return 'manager';
+  }, [data.projects, me.role, me.id]);
+  const canWorkProject = useCallback(
+    (projectId: string) => can('proyek.manage') && projectRoleOf(projectId) !== 'viewer',
+    [can, projectRoleOf],
+  );
+  const canManageProject = useCallback((projectId: string) => {
+    const role = projectRoleOf(projectId);
+    return can('proyek.manage') && (role === null || role === 'manager');
+  }, [can, projectRoleOf]);
+  const canManageProjectMembers = useCallback((projectId: string) => {
+    const role = projectRoleOf(projectId);
+    return can('proyek.manage_members') && (role === null || role === 'manager');
+  }, [can, projectRoleOf]);
+  const isProjectViewer = useCallback((projectId: string) => projectRoleOf(projectId) === 'viewer', [projectRoleOf]);
 
   // ---------- Sinkronisasi dengan server ----------
   const applyPull = useCallback((res: PullResult, acc: ApiUser) => {
     revRef.current = res.rev;
-    // Peran bisa diubah pemilik saat layar ini terbuka; hak tampilan mengikuti peran terkini dari server.
-    if (res.role && res.role !== acc.role) acc = { ...acc, role: res.role };
+    // Peran/izin bisa diubah pengelola saat layar ini terbuka; hak tampilan mengikuti data terbaru dari server.
+    if (res.role || res.permissions) {
+      acc = {
+        ...acc,
+        ...(res.role ? { role: res.role } : {}),
+        ...(res.roleName ? { role_name: res.roleName } : {}),
+        ...(res.permissions ? { permissions: res.permissions } : {}),
+      };
+    }
     setAccount(acc);
     if (res.empty) {
       // Workspace baru bersih (tanpa data dummy/contoh)
@@ -605,10 +683,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return r.user;
   }, [applyPull]);
 
-  const log = (d: Data, text: string, taskId?: string, projectId?: string): Activity[] => [
-    { id: uid('a'), userId: me.id, text, taskId, projectId, createdAt: new Date().toISOString() },
+  const log = (d: Data, text: string, taskId?: string, projectId?: string, meta?: Activity['meta']): Activity[] => [
+    { id: uid('a'), userId: me.id, text, taskId, projectId, ...(meta ? { meta } : {}), createdAt: new Date().toISOString() },
     ...d.activities,
   ].slice(0, 60);
+
+  /** Bidang diskret yang dicatat sebagai riwayat terstruktur (bukan judul/deskripsi yang diketik per huruf). */
+  const STRUCTURED_FIELDS: (keyof Task)[] = ['status', 'priority', 'assigneeId', 'dueDate', 'startDate', 'type', 'epicId', 'sprintId', 'projectId', 'label', 'isMilestone', 'estimatedHours', 'storyPoints', 'componentId', 'fixVersionId'];
+
+  /** Hitung batas WIP proyek untuk hasil akhir setelah perubahan tugas yang diberikan. */
+  const wipConflict = (d: Data, changes: Map<string, Partial<Task>>): string | null => {
+    const next = d.tasks.map((t) => (changes.has(t.id) ? { ...t, ...changes.get(t.id)! } : t));
+    const touched = new Set<string>();
+    changes.forEach((p, id) => {
+      const cur = d.tasks.find((t) => t.id === id);
+      if (!cur) return;
+      if (p.status !== undefined || p.projectId !== undefined) {
+        touched.add(p.projectId ?? cur.projectId);
+        if (cur.projectId !== (p.projectId ?? cur.projectId)) touched.add(cur.projectId);
+      }
+    });
+    for (const pid of touched) {
+      const project = d.projects.find((p) => p.id === pid);
+      const limits = project?.wipLimits ?? {};
+      for (const status of Object.keys(limits) as TaskStatus[]) {
+        const limit = Number(limits[status]);
+        if (!Number.isInteger(limit) || limit <= 0) continue;
+        const count = next.filter((t) => t.projectId === pid && t.status === status).length;
+        if (count > limit) return `Batas WIP status ${STATUS[status]?.label ?? status} (${limit}) tercapai.`;
+      }
+    }
+    return null;
+  };
 
   const canUseModule = useCallback(
     (k: ModuleKey) => {
@@ -626,6 +732,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const nowIso = new Date().toISOString();
     const full: Task = {
       id: uid('t'), description: '', status: 'todo', priority: 'medium', assigneeId: me.id, watcherIds: [], label: '',
+      type: 'task', epicId: '', sprintId: '', componentId: '', fixVersionId: '',
       startDate: todayISO(), dueDate: relDay(3), loggedSeconds: 0, subtasks: [], dependencies: [], attachments: [],
       createdBy: me.id, createdAt: nowIso, updatedAt: nowIso, ...t,
     };
@@ -637,20 +744,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { tasks: [{ ...full, num: full.num ?? nextTaskNum(d.tasks, full.projectId) }, ...d.tasks], notifications: notifs, activities: log(d, `membuat tugas "${full.title}"`, full.id, full.projectId) };
     });
     notify('Tugas dibuat', `"${full.title}" ditambahkan ke proyek.`, 'success');
-    data.automations.filter((a) => a.isActive && a.trigger === 'task_created').forEach((r) => { void runAutomation(r, full, full.status); });
+    rulesFor(full, 'task_created').forEach((r) => { void runAutomation(r, full, full.status); });
     return full;
   };
 
-  const updateTask: Ctx['updateTask'] = (id, p) =>
-    patch((d) => ({ tasks: d.tasks.map((t) => (t.id === id ? { ...t, ...p, updatedAt: new Date().toISOString() } : t)) }));
+  const updateTask: Ctx['updateTask'] = (id, p) => {
+    const cur = data.tasks.find((t) => t.id === id);
+    if (!cur) return;
+    const nowIso = new Date().toISOString();
+    const diffs = STRUCTURED_FIELDS
+      .filter((k) => (p as Record<string, unknown>)[k] !== undefined && (p as Record<string, unknown>)[k] !== (cur as unknown as Record<string, unknown>)[k])
+      .map((k) => ({ field: String(k), from: (cur as unknown as Record<string, unknown>)[k], to: (p as Record<string, unknown>)[k] }));
+    // Perubahan status lewat jalur ini tetap dihormati untuk completedAt.
+    patch((d) => ({
+      tasks: d.tasks.map((t) => (t.id === id ? {
+        ...t, ...p, updatedAt: nowIso,
+        ...(p.status === 'done' ? { completedAt: nowIso } : p.status !== undefined ? { completedAt: undefined } : {}),
+      } : t)),
+      ...(diffs.length ? {
+        activities: [
+          ...diffs.map((df) => ({
+            id: uid('a'), userId: me.id, text: `mengubah ${fieldLabel(df.field)} tugas "${p.title ?? cur.title}"`,
+            taskId: id, projectId: p.projectId ?? cur.projectId, meta: { field: df.field, from: df.from, to: df.to }, createdAt: nowIso,
+          })),
+          ...d.activities,
+        ].slice(0, 60),
+      } : {}),
+    }));
+    const next: Task = { ...cur, ...p };
+    if (p.priority !== undefined && p.priority !== cur.priority) rulesFor(next, 'priority_changed').forEach((r) => { void runAutomation(r, next, next.status); });
+    if (p.assigneeId !== undefined && p.assigneeId !== cur.assigneeId) rulesFor(next, 'assignee_changed').forEach((r) => { void runAutomation(r, next, next.status); });
+    if (p.status !== undefined && p.status !== cur.status) rulesFor(next, 'status_changed', next.status).forEach((r) => { void runAutomation(r, next, next.status); });
+  };
 
-  const canDeleteTask: Ctx['canDeleteTask'] = (t) => canManage || t.createdBy === me.id;
+  const canDeleteTask: Ctx['canDeleteTask'] = (t) => can('tugas.delete_any') || (can('proyek.manage') && t.createdBy === me.id);
 
   const deleteTask: Ctx['deleteTask'] = (id) => {
     const t = data.tasks.find((x) => x.id === id);
     if (!t) return false;
     if (!canDeleteTask(t)) {
-      notify('Tidak bisa menghapus tugas ini', 'Anggota hanya boleh menghapus tugas buatannya sendiri. Minta pemilik atau admin.');
+      notify('Tidak bisa menghapus tugas ini', 'Anggota hanya boleh menghapus tugas buatannya sendiri. Minta Pemilik atau Pengelola.');
       return false;
     }
     if (timer?.taskId === id) stopTimer(); // jam kerjanya tetap tercatat
@@ -662,27 +795,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const bumpRun = (ruleId: string) =>
     patch((d) => ({ automations: d.automations.map((a) => (a.id === ruleId ? { ...a, runCount: a.runCount + 1 } : a)) }));
 
+  /** Apakah aturan otomasi berlaku untuk tugas ini (proyek aturan + kondisi prioritas/jenis/proyek). */
+  const matchesAutomation = (r: AutomationRule, task: Task): boolean => {
+    if (!r.isActive) return false;
+    if (r.projectId && r.projectId !== task.projectId) return false;
+    const c = r.condition;
+    if (c) {
+      if (c.projectId && c.projectId !== task.projectId) return false;
+      if (c.priority && c.priority !== task.priority) return false;
+      if (c.type && c.type !== task.type) return false;
+    }
+    return true;
+  };
+
+  const rulesFor = (task: Task, trigger: AutomationRule['trigger'], status?: TaskStatus): AutomationRule[] =>
+    data.automations.filter((a) => (
+      a.trigger === trigger
+      && matchesAutomation(a, task)
+      && (trigger !== 'status_changed' || !status || !a.triggerValue || a.triggerValue === status)
+    ));
+
   /** Menjalankan satu aturan otomasi dan melaporkan hasilnya apa adanya. runCount hanya naik jika aksinya benar-benar terjadi. */
   const runAutomation = async (r: AutomationRule, task: Task, status: TaskStatus) => {
     const project = data.projects.find((p) => p.id === task.projectId);
     const label = STATUS[status].label;
     const skip = (why: string) => notify(`Otomasi dilewati: ${r.name}`, why);
 
-    if (r.action === 'set_priority_high') {
-      patch((d) => ({ tasks: d.tasks.map((t) => (t.id === task.id ? { ...t, priority: 'high' as const } : t)) }));
-      notify(`Otomasi berjalan: ${r.name}`, `Prioritas "${task.title}" dinaikkan ke Tinggi.`);
-      if (canManage) bumpRun(r.id);
+    if (r.action === 'set_priority_high' || r.action === 'set_priority') {
+      const priority: Priority = r.action === 'set_priority' && (r.actionValue === 'low' || r.actionValue === 'medium' || r.actionValue === 'high')
+        ? r.actionValue
+        : 'high';
+      patch((d) => ({ tasks: d.tasks.map((t) => (t.id === task.id ? { ...t, priority, updatedAt: new Date().toISOString() } : t)) }));
+      notify(`Otomasi berjalan: ${r.name}`, `Prioritas "${task.title}" diatur ke ${priority === 'high' ? 'Tinggi' : priority === 'medium' ? 'Sedang' : 'Rendah'}.`);
+      if (can('otomasi.manage')) bumpRun(r.id);
+      return;
+    }
+    if (r.action === 'set_status') {
+      const ws = r.actionValue;
+      if (ws !== 'todo' && ws !== 'in_progress' && ws !== 'review' && ws !== 'done') return skip('Nilai status aksi otomasi tidak valid.');
+      const nowIso = new Date().toISOString();
+      patch((d) => ({
+        tasks: d.tasks.map((t) => (t.id === task.id ? {
+          ...t, status: ws, updatedAt: nowIso,
+          ...(ws === 'done' ? { completedAt: nowIso } : { completedAt: undefined }),
+        } : t)),
+      }));
+      notify(`Otomasi berjalan: ${r.name}`, `Status "${task.title}" diatur ke ${STATUS[ws].label}.`);
+      if (can('otomasi.manage')) bumpRun(r.id);
       return;
     }
     if (r.action === 'notify_assignee') {
       if (task.assigneeId === me.id) return skip('Anda sendiri penanggung jawabnya, jadi tidak ada yang perlu diberi tahu.');
+      patch((d) => ({
+        notifications: task.assigneeId
+          ? [{ id: uid('n'), userId: task.assigneeId, actorId: me.id, kind: 'status' as const, text: `Otomasi "${r.name}" untuk "${task.title}"`, taskId: task.id, read: false, createdAt: new Date().toISOString() }, ...d.notifications]
+          : d.notifications,
+      }));
       notify(`Otomasi berjalan: ${r.name}`, `${user(task.assigneeId).shortName} diberi tahu lewat inbox.`);
-      if (canManage) bumpRun(r.id);
+      if (can('otomasi.manage')) bumpRun(r.id);
       return;
     }
 
     // notify_whatsapp (ke penanggung jawab) dan notify_client (ke klien proyek): kirim sungguhan atau lewati dengan alasan jelas.
-    if (!canManage) return skip('Pesan WhatsApp hanya dikirim bila dipicu oleh pemilik atau admin.');
+    if (!can('integrasi.send')) return skip('Pesan WhatsApp hanya dikirim bila peran Anda memiliki izin integrasi.');
     if (mode !== 'server' || !integrations?.whatsapp.configured) return skip('WhatsApp belum dikonfigurasi di server.');
 
     let phone: string | undefined;
@@ -718,11 +893,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
     }
+    const wipErr = wipConflict(data, new Map([[id, { status }]]));
+    if (wipErr) {
+      notify('Batas WIP tercapai', wipErr);
+      return;
+    }
     const nowIso = new Date().toISOString();
-    const rules = data.automations.filter((a) => a.isActive && a.trigger === 'status_changed' && a.triggerValue === status);
+    const next: Task = { ...cur, status, updatedAt: nowIso, completedAt: status === 'done' ? nowIso : undefined };
+    const rules = rulesFor(next, 'status_changed', status);
     patch((d) => ({
       tasks: d.tasks.map((t) => (t.id === id ? { ...t, status, updatedAt: nowIso, completedAt: status === 'done' ? nowIso : undefined } : t)),
-      activities: log(d, `memindahkan "${cur.title}" ke ${STATUS[status].label}`, id, cur.projectId),
+      activities: log(d, `memindahkan "${cur.title}" ke ${STATUS[status].label}`, id, cur.projectId, { field: 'status', from: cur.status, to: status }),
       notifications: cur.assigneeId !== me.id
         ? [{ id: uid('n'), userId: cur.assigneeId, actorId: me.id, kind: 'status' as const, text: `memindahkan "${cur.title}" ke ${STATUS[status].label}`, taskId: id, read: false, createdAt: nowIso }, ...d.notifications]
         : d.notifications,
@@ -731,7 +912,73 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       confetti({ particleCount: 90, spread: 70, origin: { y: 0.65 }, colors: ['#0F9D8A', '#F2B33D', '#0B7A6B', '#1D5FA8'] });
       notify('Rampung!', `"${cur.title}" selesai tuntas.`, 'success');
     }
-    rules.forEach((r) => { void runAutomation(r, cur, status); });
+    rules.forEach((r) => { void runAutomation(r, next, status); });
+  };
+
+  const bulkUpdateTasks: Ctx['bulkUpdateTasks'] = (ids, p) => {
+    const idSet = new Set(ids);
+    const targets = data.tasks.filter((t) => idSet.has(t.id));
+    if (!targets.length) return;
+    const forbidden = targets.find((t) => !canWorkProject(t.projectId));
+    if (forbidden) {
+      notify('Akses ditolak', 'Anda hanya dapat membaca di proyek ini.');
+      return;
+    }
+    if (p.status !== undefined || p.projectId !== undefined) {
+      const err = wipConflict(data, new Map(targets.map((t) => [t.id, p])));
+      if (err) {
+        notify('Batas WIP tercapai', err);
+        return;
+      }
+    }
+    const nowIso = new Date().toISOString();
+    patch((d) => {
+      const acts: Activity[] = [];
+      for (const t of targets) {
+        for (const k of STRUCTURED_FIELDS) {
+          const to = (p as Record<string, unknown>)[k];
+          if (to === undefined || to === (t as unknown as Record<string, unknown>)[k]) continue;
+          acts.push({
+            id: uid('a'), userId: me.id, text: `mengubah ${fieldLabel(String(k))} tugas "${t.title}"`,
+            taskId: t.id, projectId: p.projectId ?? t.projectId, meta: { field: String(k), from: (t as unknown as Record<string, unknown>)[k], to }, createdAt: nowIso,
+          });
+        }
+      }
+      return {
+        tasks: d.tasks.map((t) => (idSet.has(t.id) ? {
+          ...t, ...p, updatedAt: nowIso,
+          ...(p.status === 'done' ? { completedAt: nowIso } : p.status !== undefined ? { completedAt: undefined } : {}),
+        } : t)),
+        ...(acts.length ? { activities: [...acts, ...d.activities].slice(0, 60) } : {}),
+      };
+    });
+    notify('Tugas diperbarui', `${targets.length} tugas diubah.`, 'success');
+    for (const t of targets) {
+      const next: Task = { ...t, ...p };
+      if (p.priority !== undefined && p.priority !== t.priority) rulesFor(next, 'priority_changed').forEach((r) => { void runAutomation(r, next, next.status); });
+      if (p.assigneeId !== undefined && p.assigneeId !== t.assigneeId) rulesFor(next, 'assignee_changed').forEach((r) => { void runAutomation(r, next, next.status); });
+      if (p.status !== undefined && p.status !== t.status) rulesFor(next, 'status_changed', p.status).forEach((r) => { void runAutomation(r, next, next.status); });
+    }
+  };
+
+  const bulkDeleteTasks: Ctx['bulkDeleteTasks'] = (ids) => {
+    const idSet = new Set(ids);
+    const targets = data.tasks.filter((t) => idSet.has(t.id) && canWorkProject(t.projectId) && canDeleteTask(t));
+    if (!targets.length) {
+      notify('Tidak bisa menghapus tugas', 'Tidak ada tugas terpilih yang boleh Anda hapus.');
+      return 0;
+    }
+    const gone = new Set(targets.map((t) => t.id));
+    if (timer && gone.has(timer.taskId)) stopTimer();
+    patch((d) => ({
+      tasks: d.tasks.filter((t) => !gone.has(t.id)).map((t) => ({
+        ...t,
+        dependencies: t.dependencies.filter((x) => !gone.has(x)),
+      })),
+      activities: log(d, `menghapus ${targets.length} tugas`, undefined, targets[0]?.projectId),
+    }));
+    notify('Tugas dihapus', `${targets.length} tugas dihapus.`, 'success');
+    return targets.length;
   };
 
   const toggleSubtask: Ctx['toggleSubtask'] = (taskId, subId) =>
@@ -762,6 +1009,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       activities: log(d, `berkomentar di "${t?.title}"`, taskId, t?.projectId),
     }));
     mentioned.forEach((u) => notify(`${u.shortName} disebut`, 'Notifikasi dikirim ke inbox.', 'info'));
+    if (t) rulesFor(t, 'comment_added').forEach((r) => { void runAutomation(r, t, t.status); });
   };
 
   const addAttachment: Ctx['addAttachment'] = (taskId, name, size, url) =>
@@ -798,6 +1046,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // ---------- Proyek ----------
   const createProject: Ctx['createProject'] = (p, template) => {
+    if (!requirePerm('proyek.manage', 'Peran Anda tidak dapat membuat proyek.')) return null;
     // Sama dengan batas di server (diatur Superadmin); server tetap menjadi penentu akhir.
     const maxProjects = getPlanCatalog().plans.find((x) => x.key === data.workspace.plan)?.limits.activeProjects ?? null;
     if (maxProjects !== null && data.projects.filter((x) => x.status !== 'completed').length >= maxProjects) {
@@ -811,13 +1060,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const full: Project = {
       id: uid('p'), shortName: p.name, description: '', budget: 0, spent: 0,
       startDate: todayISO(), dueDate: relDay(30), status: 'active', docsContent: `# ${p.name}\n\nCatatan dan dokumentasi proyek.`,
-      memberIds: [me.id], clientPortalEnabled: false, ...p,
+      memberIds: [me.id], ownerId: me.id, members: [{ userId: me.id, role: 'manager' }], myRole: 'manager',
+      clientPortalEnabled: false, enableEpics: false, enableSprints: false, boardSwimlane: 'none', wipLimits: {}, ...p,
       spaceId: p.spaceId || '',
     };
     const tplTasks = Array.isArray(template) ? template : TEMPLATES.find((x) => x.key === template)?.tasks ?? [];
     const nowIso = new Date().toISOString();
     const fromTemplate: Task[] = tplTasks.map((t) => ({
       id: uid('t'), projectId: full.id, title: t.title, description: '', status: 'todo', priority: t.priority, assigneeId: me.id, watcherIds: [], label: t.label,
+      type: 'task', epicId: '', sprintId: '', componentId: '', fixVersionId: '',
       startDate: addDays(full.startDate, t.startDay), dueDate: addDays(full.startDate, t.endDay), isMilestone: t.milestone, loggedSeconds: 0,
       subtasks: (t.subtasks ?? []).map((title) => ({ id: uid('st'), title, completed: false, assigneeId: me.id })),
       dependencies: [], attachments: [], createdBy: me.id, createdAt: nowIso, updatedAt: nowIso,
@@ -835,7 +1086,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateProject: Ctx['updateProject'] = (id, p) => patch((d) => ({ projects: d.projects.map((x) => (x.id === id ? { ...x, ...p } : x)) }));
 
   const deleteProject: Ctx['deleteProject'] = (id) => {
-    if (!manage()) return false;
+    if (!requirePerm('proyek.delete')) return false;
     const project = data.projects.find((p) => p.id === id);
     if (!project) return false;
     // Timer yang sedang berjalan di proyek ini dihentikan dulu agar jam kerjanya tetap tercatat.
@@ -845,6 +1096,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const onGoneTask = (x: { taskId?: string }) => !!x.taskId && gone.has(x.taskId);
       return {
         projects: d.projects.filter((p) => p.id !== id),
+        sprints: d.sprints.filter((s) => s.projectId !== id),
+        components: d.components.filter((c) => c.projectId !== id),
+        versions: d.versions.filter((v) => v.projectId !== id),
+        savedFilters: d.savedFilters.filter((f) => f.projectId !== id),
         tasks: d.tasks.filter((t) => !gone.has(t.id)).map((t) => (t.dependencies.some((x) => gone.has(x)) ? { ...t, dependencies: t.dependencies.filter((x) => !gone.has(x)) } : t)),
         comments: d.comments.filter((c) => !onGoneTask(c)),
         notifications: d.notifications.filter((n) => !onGoneTask(n)),
@@ -856,23 +1111,288 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const createSpace: Ctx['createSpace'] = (name) => {
+    if (!requirePerm('proyek.manage', 'Peran Anda tidak dapat membuat space proyek.')) return '';
     const id = uid('sp');
     patch((d) => ({ spaces: [...d.spaces, { id, name, description: '' }] }));
     notify('Space ditambahkan', name, 'success');
     return id;
   };
   const updateSpace: Ctx['updateSpace'] = (id, p) => {
-    if (!manage()) return;
+    if (!requirePerm('proyek.manage')) return;
     patch((d) => ({ spaces: d.spaces.map((s) => (s.id === id ? { ...s, ...p } : s)) }));
     notify('Space diperbarui', undefined, 'success');
   };
   const deleteSpace: Ctx['deleteSpace'] = (id) => {
-    if (!manage()) return;
+    if (!requirePerm('proyek.delete', 'Peran Anda tidak dapat menghapus space proyek.')) return;
     patch((d) => ({
       spaces: d.spaces.filter((s) => s.id !== id),
       projects: d.projects.map((p) => (p.spaceId === id ? { ...p, spaceId: '' } : p)),
     }));
     notify('Space dihapus', 'Proyeknya tetap ada di grup Lainnya.');
+  };
+
+  // ---------- Sprint & Backlog ----------
+  const createSprint: Ctx['createSprint'] = (s) => {
+    if (!canManageProject(s.projectId)) {
+      notify('Akses ditolak', 'Hanya Manajer proyek yang dapat membuat sprint.');
+      return null;
+    }
+    const status = s.status ?? 'planned';
+    if (status === 'active' && data.sprints.some((x) => x.projectId === s.projectId && x.status === 'active')) {
+      notify('Sprint aktif sudah ada', 'Selesaikan sprint aktif sebelum memulai sprint lain.');
+      return null;
+    }
+    const full: Sprint = { id: uid('sp'), createdBy: me.id, ...s, status };
+    patch((d) => ({ sprints: [...d.sprints, full], activities: log(d, `membuat sprint "${full.name}"`, undefined, full.projectId) }));
+    notify('Sprint dibuat', full.name, 'success');
+    return full;
+  };
+
+  const updateSprint: Ctx['updateSprint'] = (id, p) => {
+    const cur = data.sprints.find((s) => s.id === id);
+    if (!cur) return;
+    const projectId = p.projectId ?? cur.projectId;
+    if (!canManageProject(cur.projectId) || !canManageProject(projectId)) {
+      notify('Akses ditolak', 'Hanya Manajer proyek yang dapat mengubah sprint.');
+      return;
+    }
+    if (p.status === 'active' && data.sprints.some((s) => s.id !== id && s.projectId === projectId && s.status === 'active')) {
+      notify('Sprint aktif sudah ada', 'Selesaikan sprint aktif sebelum memulai sprint lain.');
+      return;
+    }
+    const next = { ...cur, ...p, createdBy: cur.createdBy };
+    const completing = next.status === 'completed' && cur.status !== 'completed';
+    patch((d) => ({
+      sprints: d.sprints.map((s) => (s.id === id ? next : s)),
+      // Selesaikan sprint: tugas belum selesai kembali ke Backlog; tugas rampung tetap menyimpan sprint untuk riwayat.
+      ...(completing ? {
+        tasks: d.tasks.map((t) => (t.sprintId === id && t.status !== 'done' ? { ...t, sprintId: '', updatedAt: new Date().toISOString() } : t)),
+      } : {}),
+      activities: log(d, `memperbarui sprint "${next.name}"`, undefined, next.projectId),
+    }));
+  };
+
+  const deleteSprint: Ctx['deleteSprint'] = (id) => {
+    const cur = data.sprints.find((s) => s.id === id);
+    if (!cur) return;
+    if (!canManageProject(cur.projectId)) {
+      notify('Akses ditolak', 'Hanya Manajer proyek yang dapat menghapus sprint.');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    patch((d) => ({
+      sprints: d.sprints.filter((s) => s.id !== id),
+      tasks: d.tasks.map((t) => (t.sprintId === id ? { ...t, sprintId: '', updatedAt: nowIso } : t)),
+      activities: log(d, `menghapus sprint "${cur.name}"`, undefined, cur.projectId),
+    }));
+    notify('Sprint dihapus', cur.name);
+  };
+
+  const startSprint: Ctx['startSprint'] = (id) => {
+    const cur = data.sprints.find((s) => s.id === id);
+    if (!cur) return false;
+    if (!canManageProject(cur.projectId)) {
+      notify('Akses ditolak', 'Hanya Manajer proyek yang dapat memulai sprint.');
+      return false;
+    }
+    if (cur.status === 'active') return true;
+    if (data.sprints.some((s) => s.id !== id && s.projectId === cur.projectId && s.status === 'active')) {
+      notify('Sprint aktif sudah ada', 'Selesaikan sprint aktif sebelum memulai sprint lain.');
+      return false;
+    }
+    updateSprint(id, { status: 'active' });
+    notify('Sprint dimulai', cur.name, 'success');
+    return true;
+  };
+
+  const completeSprint: Ctx['completeSprint'] = (id) => {
+    const cur = data.sprints.find((s) => s.id === id);
+    if (!cur) return;
+    if (!canManageProject(cur.projectId)) {
+      notify('Akses ditolak', 'Hanya Manajer proyek yang dapat menyelesaikan sprint.');
+      return;
+    }
+    const sprintTasks = cur.status !== 'completed' ? data.tasks.filter((t) => t.sprintId === id) : [];
+    updateSprint(id, { status: 'completed' });
+    notify('Sprint diselesaikan', `Tugas belum selesai di "${cur.name}" dikembalikan ke Backlog.`, 'success');
+    for (const t of sprintTasks) {
+      rulesFor(t, 'sprint_completed').forEach((r) => { void runAutomation(r, t, t.status); });
+    }
+  };
+
+  // ---------- Komponen & versi rilis ----------
+  const createComponent: Ctx['createComponent'] = (c) => {
+    if (!canManageProject(c.projectId)) {
+      notify('Akses ditolak', 'Hanya Manajer proyek yang dapat membuat komponen.');
+      return null;
+    }
+    const name = c.name.trim();
+    if (!name) {
+      notify('Nama komponen wajib diisi');
+      return null;
+    }
+    const full: Component = { ...c, id: uid('cmp'), name, description: c.description ?? '', leadId: c.leadId || '' };
+    patch((d) => ({ components: [...d.components, full] }));
+    notify('Komponen dibuat', full.name, 'success');
+    return full;
+  };
+
+  const updateComponent: Ctx['updateComponent'] = (id, p) => {
+    const cur = data.components.find((c) => c.id === id);
+    if (!cur) return;
+    const projectId = p.projectId ?? cur.projectId;
+    if (!canManageProject(cur.projectId) || !canManageProject(projectId)) {
+      notify('Akses ditolak', 'Hanya Manajer proyek yang dapat mengubah komponen.');
+      return;
+    }
+    const name = p.name !== undefined ? p.name.trim() : cur.name;
+    if (!name) {
+      notify('Nama komponen wajib diisi');
+      return;
+    }
+    patch((d) => ({
+      components: d.components.map((c) => (c.id === id ? {
+        ...c, ...p, name,
+        ...(p.leadId !== undefined ? { leadId: p.leadId || '' } : {}),
+      } : c)),
+    }));
+  };
+
+  const deleteComponent: Ctx['deleteComponent'] = (id) => {
+    const cur = data.components.find((c) => c.id === id);
+    if (!cur) return;
+    if (!canManageProject(cur.projectId)) {
+      notify('Akses ditolak', 'Hanya Manajer proyek yang dapat menghapus komponen.');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    patch((d) => ({
+      components: d.components.filter((c) => c.id !== id),
+      tasks: d.tasks.map((t) => (t.componentId === id ? { ...t, componentId: '', updatedAt: nowIso } : t)),
+    }));
+    notify('Komponen dihapus', cur.name);
+  };
+
+  const versionProblem = (v: Pick<ProjectVersion, 'name' | 'startDate' | 'releaseDate'>): string => {
+    if (!v.name.trim()) return 'Nama versi rilis wajib diisi.';
+    if (v.startDate && !/^\d{4}-\d{2}-\d{2}$/.test(v.startDate)) return 'Tanggal mulai versi tidak valid.';
+    if (v.releaseDate && !/^\d{4}-\d{2}-\d{2}$/.test(v.releaseDate)) return 'Tanggal rilis versi tidak valid.';
+    if (v.startDate && v.releaseDate && v.startDate > v.releaseDate) return 'Tanggal mulai versi melebihi tanggal rilis.';
+    return '';
+  };
+
+  const createVersion: Ctx['createVersion'] = (v) => {
+    if (!canManageProject(v.projectId)) {
+      notify('Akses ditolak', 'Hanya Manajer proyek yang dapat membuat versi rilis.');
+      return null;
+    }
+    const problem = versionProblem(v);
+    if (problem) {
+      notify('Versi rilis tidak valid', problem);
+      return null;
+    }
+    const full: ProjectVersion = {
+      ...v, id: uid('ver'), name: v.name.trim(), description: v.description ?? '',
+      status: v.status ?? 'unreleased', startDate: v.startDate ?? '', releaseDate: v.releaseDate ?? '',
+    };
+    patch((d) => ({ versions: [...d.versions, full] }));
+    notify('Versi rilis dibuat', full.name, 'success');
+    return full;
+  };
+
+  const updateVersion: Ctx['updateVersion'] = (id, p) => {
+    const cur = data.versions.find((v) => v.id === id);
+    if (!cur) return;
+    const projectId = p.projectId ?? cur.projectId;
+    if (!canManageProject(cur.projectId) || !canManageProject(projectId)) {
+      notify('Akses ditolak', 'Hanya Manajer proyek yang dapat mengubah versi rilis.');
+      return;
+    }
+    const next = { ...cur, ...p, name: p.name !== undefined ? p.name.trim() : cur.name };
+    const problem = versionProblem(next);
+    if (problem) {
+      notify('Versi rilis tidak valid', problem);
+      return;
+    }
+    patch((d) => ({ versions: d.versions.map((v) => (v.id === id ? next : v)) }));
+  };
+
+  const deleteVersion: Ctx['deleteVersion'] = (id) => {
+    const cur = data.versions.find((v) => v.id === id);
+    if (!cur) return;
+    if (!canManageProject(cur.projectId)) {
+      notify('Akses ditolak', 'Hanya Manajer proyek yang dapat menghapus versi rilis.');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    patch((d) => ({
+      versions: d.versions.filter((v) => v.id !== id),
+      tasks: d.tasks.map((t) => (t.fixVersionId === id ? { ...t, fixVersionId: '', updatedAt: nowIso } : t)),
+    }));
+    notify('Versi rilis dihapus', cur.name);
+  };
+
+  // ---------- Filter tersimpan ----------
+  const canTouchSavedFilter = (f: SavedFilter): boolean => {
+    if (!canWorkProject(f.projectId)) return false;
+    if (f.isShared) return true;
+    return f.createdBy === me.id || canManageProject(f.projectId);
+  };
+
+  const createSavedFilter: Ctx['createSavedFilter'] = (f) => {
+    if (!canWorkProject(f.projectId)) {
+      notify('Akses ditolak', 'Anda hanya dapat membaca di proyek ini.');
+      return null;
+    }
+    const name = f.name.trim();
+    if (!name) {
+      notify('Nama filter wajib diisi');
+      return null;
+    }
+    const full: SavedFilter = {
+      ...f, id: uid('sf'), name, createdBy: me.id, isShared: !!f.isShared,
+      viewType: f.viewType ?? 'board',
+      ...(f.swimlane ? { swimlane: f.swimlane } : {}),
+    };
+    patch((d) => ({ savedFilters: [...d.savedFilters, full] }));
+    notify('Filter disimpan', full.name, 'success');
+    return full;
+  };
+
+  const updateSavedFilter: Ctx['updateSavedFilter'] = (id, p) => {
+    const cur = data.savedFilters.find((f) => f.id === id);
+    if (!cur) return;
+    if (!canTouchSavedFilter(cur)) {
+      notify('Akses ditolak', 'Filter pribadi hanya dapat diubah pembuat atau Manajer proyek.');
+      return;
+    }
+    const name = p.name !== undefined ? p.name.trim() : cur.name;
+    if (!name) {
+      notify('Nama filter wajib diisi');
+      return;
+    }
+    if (p.projectId && p.projectId !== cur.projectId && !canWorkProject(p.projectId)) {
+      notify('Akses ditolak', 'Anda hanya dapat membaca di proyek tujuan.');
+      return;
+    }
+    const next: SavedFilter = {
+      ...cur, ...p, name, createdBy: cur.createdBy,
+      viewType: p.viewType ?? cur.viewType ?? 'board',
+    };
+    if (p.swimlane === undefined) next.swimlane = cur.swimlane;
+    else if (p.swimlane === null) next.swimlane = null;
+    patch((d) => ({ savedFilters: d.savedFilters.map((f) => (f.id === id ? next : f)) }));
+  };
+
+  const deleteSavedFilter: Ctx['deleteSavedFilter'] = (id) => {
+    const cur = data.savedFilters.find((f) => f.id === id);
+    if (!cur) return;
+    if (!canTouchSavedFilter(cur)) {
+      notify('Akses ditolak', 'Filter pribadi hanya dapat dihapus pembuat atau Manajer proyek.');
+      return;
+    }
+    patch((d) => ({ savedFilters: d.savedFilters.filter((f) => f.id !== id) }));
+    notify('Filter dihapus', cur.name);
   };
 
   // ---------- Timer ----------
@@ -883,12 +1403,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     taskId && delta ? tasks.map((t) => (t.id === taskId ? { ...t, loggedSeconds: Math.max(0, t.loggedSeconds + delta) } : t)) : tasks;
 
   const addTimeEntry: Ctx['addTimeEntry'] = (e) => {
+    if (!requirePerm('waktu.manage')) return;
     patch((d) => ({ timeEntries: [{ ...e, id: uid('te') }, ...d.timeEntries], tasks: shiftLogged(d.tasks, e.taskId, e.durationSeconds) }));
     notify('Waktu dicatat', e.taskTitle, 'success');
   };
 
   /** Catatan waktu hanya boleh diubah pemiliknya atau pemilik/admin (sama dengan aturan server). */
-  const canEditTime: Ctx['canEditTime'] = (e) => canManage || e.userId === me.id;
+  const canEditTime: Ctx['canEditTime'] = (e) => can('waktu.manage') && (e.userId === me.id || can('waktu.view_all'));
 
   const updateTimeEntry: Ctx['updateTimeEntry'] = (id, p) => {
     const cur = data.timeEntries.find((e) => e.id === id);
@@ -926,6 +1447,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const startTimer = (taskId: string) => {
+    if (!requirePerm('waktu.manage')) return;
     if (timer) stopTimer();
     changeTimer({ taskId, startedAt: Date.now() });
     const t = data.tasks.find((x) => x.id === taskId);
@@ -934,7 +1456,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // ---------- Modul ----------
   const toggleModule: Ctx['toggleModule'] = (k) => {
-    if (!manage()) return false;
+    if (!requirePerm('modul.manage', 'Peran Anda tidak dapat mengubah modul.')) return false;
     if (!canUseModule(k)) {
       notify('Perlu paket lebih tinggi', k === 'integrations' || k === 'aiAssistant' ? 'Modul ini tersedia di paket Bisnis.' : 'Modul bisnis tersedia mulai paket Pro.');
       setModal('pricing');
@@ -955,10 +1477,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
 
-  const updateWorkspace: Ctx['updateWorkspace'] = (p) => manage() && patch((d) => ({ workspace: { ...d.workspace, ...p } }));
+  const updateWorkspace: Ctx['updateWorkspace'] = (p) => {
+    if (!can('pengaturan.manage') && !can('waktu.manage_rates') && !can('modul.manage')) {
+      notify('Akses ditolak', 'Peran Anda tidak dapat mengubah pengaturan workspace.');
+      return;
+    }
+    patch((d) => ({ workspace: { ...d.workspace, ...p } }));
+  };
 
   // ---------- CRM ----------
   const addClient: Ctx['addClient'] = (c) => {
+    if (!requirePerm('crm.manage')) return null;
     const full: Client = { ...c, id: uid('cl') };
     patch((d) => ({ clients: [...d.clients, full] }));
     notify('Klien ditambahkan', full.company, 'success');
@@ -966,12 +1495,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateClient: Ctx['updateClient'] = (id, p) => {
+    if (!requirePerm('crm.manage')) return;
     patch((d) => ({ clients: d.clients.map((c) => (c.id === id ? { ...c, ...p } : c)) }));
     notify('Klien diperbarui', undefined, 'success');
   };
 
   const deleteClient: Ctx['deleteClient'] = (id) => {
-    if (!manage()) return false;
+    if (!requirePerm('crm.manage')) return false;
     const n = data.invoices.filter((i) => i.clientId === id).length;
     if (n) {
       notify('Klien tidak bisa dihapus', `Klien ini punya ${n} invoice yang harus tetap tersimpan. Ubah statusnya menjadi "Klien lama".`);
@@ -987,6 +1517,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const createDeal: Ctx['createDeal'] = (deal, newClient) => {
+    if (!requirePerm('crm.manage')) return;
     const clientId = newClient ? uid('cl') : deal.clientId;
     patch((d) => ({
       clients: newClient ? [...d.clients, { ...newClient, id: clientId }] : d.clients,
@@ -996,6 +1527,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const moveDeal: Ctx['moveDeal'] = (id, stage) => {
+    if (!requirePerm('crm.manage')) return;
     patch((d) => ({ deals: d.deals.map((x) => (x.id === id ? { ...x, stage, closedAt: stage === 'won' || stage === 'lost' ? new Date().toISOString() : undefined, nextAction: stage === 'won' ? 'Proyek berjalan' : x.nextAction } : x)) }));
     if (stage === 'won') {
       confetti({ particleCount: 80, spread: 70 });
@@ -1004,12 +1536,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateDeal: Ctx['updateDeal'] = (id, p) => {
+    if (!requirePerm('crm.manage')) return;
     patch((d) => ({ deals: d.deals.map((x) => (x.id === id ? { ...x, ...p } : x)) }));
     notify('Deal diperbarui', undefined, 'success');
   };
 
   const deleteDeal: Ctx['deleteDeal'] = (id) => {
-    if (!manage()) return;
+    if (!requirePerm('crm.manage')) return;
     patch((d) => ({ deals: d.deals.filter((x) => x.id !== id) }));
     notify('Deal dihapus', undefined, 'info');
   };
@@ -1023,7 +1556,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const numberTaken = (number: string, exceptId?: string) => data.invoices.some((x) => x.id !== exceptId && x.number.toLowerCase() === number.trim().toLowerCase());
 
   const createInvoice: Ctx['createInvoice'] = (i) => {
-    if (!manage()) return null;
+    if (!requirePerm('keuangan.manage')) return null;
     if (numberTaken(i.number)) {
       notify('Nomor invoice sudah dipakai', i.number);
       return null;
@@ -1035,7 +1568,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateInvoice: Ctx['updateInvoice'] = (id, p) => {
-    if (!manage()) return false;
+    if (!requirePerm('keuangan.manage')) return false;
     const cur = data.invoices.find((x) => x.id === id);
     if (!cur || cur.status !== 'unpaid') {
       notify('Invoice tidak bisa diubah', 'Hanya invoice yang belum dibayar yang bisa diubah.');
@@ -1052,7 +1585,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   /** Batalkan (arsip tetap ada), aktifkan lagi, atau koreksi salah tandai lunas. */
   const setInvoiceStatus: Ctx['setInvoiceStatus'] = (id, status) => {
-    if (!manage()) return;
+    if (!requirePerm('keuangan.manage')) return;
     const cur = data.invoices.find((x) => x.id === id);
     if (!cur || cur.status === status) return;
     patch((d) => ({
@@ -1062,7 +1595,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const markInvoicePaid: Ctx['markInvoicePaid'] = (id) => {
-    if (!manage()) return;
+    if (!can('keuangan.mark_paid') || !requirePerm('keuangan.manage')) {
+      if (!can('keuangan.mark_paid')) notify('Akses ditolak', 'Peran Anda tidak dapat menandai invoice lunas.');
+      return;
+    }
     const inv = data.invoices.find((x) => x.id === id);
     if (!inv || inv.status !== 'unpaid') return;
     patch((d) => ({ invoices: d.invoices.map((x) => (x.id === id ? { ...x, status: 'paid', paidAt: new Date().toISOString(), paymentMethod: 'manual' } : x)) }));
@@ -1070,7 +1606,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addExpense: Ctx['addExpense'] = (e) => {
-    if (!manage()) return;
+    if (!requirePerm('keuangan.manage')) return;
     patch((d) => ({
       expenses: [{ ...e, id: uid('ex') }, ...d.expenses],
       projects: d.projects.map((p) => (p.id === e.projectId ? { ...p, spent: p.spent + e.amount } : p)),
@@ -1083,7 +1619,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     delta ? projects.map((p) => (p.id === projectId ? { ...p, spent: Math.max(0, p.spent + delta) } : p)) : projects;
 
   const updateExpense: Ctx['updateExpense'] = (id, p) => {
-    if (!manage()) return;
+    if (!requirePerm('keuangan.manage')) return;
     const cur = data.expenses.find((x) => x.id === id);
     if (!cur) return;
     const next = { ...cur, ...p };
@@ -1095,7 +1631,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteExpense: Ctx['deleteExpense'] = (id) => {
-    if (!manage()) return;
+    if (!requirePerm('keuangan.manage')) return;
     const cur = data.expenses.find((x) => x.id === id);
     if (!cur) return;
     patch((d) => ({ expenses: d.expenses.filter((x) => x.id !== id), projects: shiftSpent(d.projects, cur.projectId, -cur.amount) }));
@@ -1104,6 +1640,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // ---------- SDM ----------
   const checkIn = () => {
+    if (!requirePerm('sdm.view')) return;
     if (data.attendances.some((a) => a.userId === me.id && a.date === todayISO())) return notify('Sudah check-in hari ini');
     const hm = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace('.', ':');
     const late = new Date().getHours() * 60 + new Date().getMinutes() > 9 * 60 + 15;
@@ -1112,17 +1649,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const checkOut = () => {
+    if (!requirePerm('sdm.view')) return;
     const hm = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace('.', ':');
     patch((d) => ({ attendances: d.attendances.map((a) => (a.userId === me.id && a.date === todayISO() ? { ...a, checkOut: hm } : a)) }));
     notify('Check-out berhasil', hm, 'success');
   };
 
   const addLeave: Ctx['addLeave'] = (l) => {
+    if (!requirePerm('sdm.view', 'Peran Anda tidak dapat mengajukan cuti.')) return;
     patch((d) => ({ leaves: [{ ...l, id: uid('lv'), userId: me.id, status: 'pending' }, ...d.leaves] }));
     notify('Pengajuan cuti terkirim', undefined, 'success');
   };
 
-  const canCancelLeave: Ctx['canCancelLeave'] = (l) => canManage || (l.userId === me.id && l.status === 'pending');
+  const canCancelLeave: Ctx['canCancelLeave'] = (l) => can('sdm.manage') || (l.userId === me.id && l.status === 'pending');
 
   const cancelLeave: Ctx['cancelLeave'] = (id) => {
     const l = data.leaves.find((x) => x.id === id);
@@ -1132,19 +1671,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const decideLeave: Ctx['decideLeave'] = (id, ok) => {
-    if (!manage()) return;
+    if (!requirePerm('cuti.approve')) return;
     patch((d) => ({ leaves: d.leaves.map((l) => (l.id === id ? { ...l, status: ok ? 'approved' : 'rejected' } : l)) }));
     notify(ok ? 'Cuti disetujui' : 'Cuti ditolak');
   };
 
   // ---------- Otomasi ----------
   const addAutomation: Ctx['addAutomation'] = (r) => {
-    if (!manage()) return;
+    if (!requirePerm('otomasi.manage')) return;
     patch((d) => ({ automations: [...d.automations, { ...r, id: uid('au'), runCount: 0, isActive: true }] }));
     notify('Aturan otomasi disimpan', r.name, 'success');
   };
-  const toggleAutomation: Ctx['toggleAutomation'] = (id) => manage() && patch((d) => ({ automations: d.automations.map((a) => (a.id === id ? { ...a, isActive: !a.isActive } : a)) }));
-  const deleteAutomation: Ctx['deleteAutomation'] = (id) => manage() && patch((d) => ({ automations: d.automations.filter((a) => a.id !== id) }));
+  const toggleAutomation: Ctx['toggleAutomation'] = (id) => requirePerm('otomasi.manage') && patch((d) => ({ automations: d.automations.map((a) => (a.id === id ? { ...a, isActive: !a.isActive } : a)) }));
+  const deleteAutomation: Ctx['deleteAutomation'] = (id) => requirePerm('otomasi.manage') && patch((d) => ({ automations: d.automations.filter((a) => a.id !== id) }));
 
   // ---------- Notifikasi ----------
   const markAllRead = () => patch((d) => ({ notifications: d.notifications.map((n) => (n.userId === me.id ? { ...n, read: true } : n)) }));
@@ -1157,7 +1696,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     loginServer: (email, password) => enterServer(() => api.login(email, password)),
     loginGoogle: (params) => enterServer(() => api.loginGoogle(params)),
     resetPassword: async (email, token, password) => { await enterServer(() => api.reset(email, token, password)); },
-    canManage,
+    can,
+    permissions: [...permissionSet],
+    projectRoleOf, canWorkProject, canManageProject, canManageProjectMembers, isProjectViewer,
     registerServer: (name, email, password, invite) => enterServer(() => api.register(name, email, password, invite)),
     updateMember: (id, p) => patch((d) => ({ members: d.members.map((m) => (m.id === id ? { ...m, ...p } : m)) })),
     removeMemberRecord: (id) => patch((d) => ({ members: d.members.filter((m) => m.id !== id) })),
@@ -1228,8 +1769,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } else patch(() => ({ loggedIn: false }));
       notify('Anda telah keluar', 'Sampai jumpa lagi!', 'success');
     },
-    createTask, taskKey, updateTask, canDeleteTask, deleteTask, moveTask, toggleSubtask, addSubtask, deleteSubtask, addComment, addAttachment, deleteAttachment, uploadAttachment,
+    createTask, taskKey, updateTask, canDeleteTask, deleteTask, moveTask, bulkUpdateTasks, bulkDeleteTasks, toggleSubtask, addSubtask, deleteSubtask, addComment, addAttachment, deleteAttachment, uploadAttachment,
     createProject, updateProject, deleteProject, createSpace, updateSpace, deleteSpace,
+    createSprint, updateSprint, deleteSprint, startSprint, completeSprint,
+    createComponent, updateComponent, deleteComponent, createVersion, updateVersion, deleteVersion,
+    createSavedFilter, updateSavedFilter, deleteSavedFilter,
     timer, timerSeconds, startTimer, stopTimer, addTimeEntry, canEditTime, updateTimeEntry, deleteTimeEntry,
     toggleModule, updateWorkspace, canUseModule,
     addClient, updateClient, deleteClient, createDeal, moveDeal, updateDeal, deleteDeal, createInvoice, updateInvoice, setInvoiceStatus, markInvoicePaid, addExpense, updateExpense, deleteExpense,

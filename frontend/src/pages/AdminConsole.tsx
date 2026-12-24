@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity, ArrowRight, Building2, CheckCircle2, CircleAlert, CreditCard, Database, ExternalLink, LayoutDashboard, LogOut, Menu,
-  Layers, RefreshCw, Search, Server, ShieldCheck, Trash2, Users, Wallet, X, XCircle,
+  Activity, ArrowRight, Building2, CheckCircle2, CircleAlert, CreditCard, Database, ExternalLink, LayoutDashboard, LogOut, Menu, Layers, Plus, RefreshCw, Search, Server, ShieldCheck, Trash2,
+  Users, Wallet, X, XCircle,
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { go, href } from '../store/router';
 import type { AdminSection } from '../types';
 import { api } from '../lib/api';
-import type { AdminPaymentList, IntegrationStatus, SystemStats, SystemUser, SystemWorkspace } from '../lib/api';
+import type { AdminPaymentList, ApiPlatformAdmin, IntegrationStatus, SystemStats, SystemUser, SystemWorkspace } from '../lib/api';
 import { errMsg, fmtDateLong, rupiah } from '../lib/format';
 import { Logo } from '../components/ui';
 import { AdminPaymentsPanel, PaymentSettingsCard } from '../components/AdminPaymentsPanel';
@@ -42,8 +42,11 @@ const TITLE: Record<AdminSection, [string, string]> = {
 const PLAN_LABEL: Record<string, string> = { gratis: 'Gratis', pro: 'Pro', bisnis: 'Bisnis', enterprise: 'Enterprise' };
 const PLAN_COLOR: Record<string, string> = { gratis: '#A9B4BB', pro: '#0F9D8A', bisnis: '#1D5FA8', enterprise: '#F2B33D' };
 const ROLE_STYLE: Record<string, [string, string, string]> = {
-  superadmin: ['Superadmin', '#F0EBFB', '#5B3AA8'], owner: ['Pemilik', '#E3F3F0', '#0B5F54'], admin: ['Admin', '#E6EFFA', '#1D5FA8'], member: ['Anggota', '#ECEEEA', '#3D4750'],
+  superadmin: ['Superadmin', '#F0EBFB', '#5B3AA8'], owner: ['Pemilik', '#E3F3F0', '#0B5F54'], admin: ['Pengelola', '#E6EFFA', '#1D5FA8'], member: ['Anggota', '#ECEEEA', '#3D4750'],
+  finance: ['Keuangan', '#E6EFFA', '#1D5FA8'], viewer: ['Klien', '#ECEEEA', '#3D4750'],
 };
+/** Peran workspace yang boleh diubah dari panel platform (peran platform dikelola terpisah). */
+const WORKSPACE_ROLES = ['owner', 'admin', 'member'] as const;
 
 const fmtBytes = (b: number) => (b < 1024 ? `${b} B` : b < 1024 ** 2 ? `${(b / 1024).toFixed(1)} KB` : b < 1024 ** 3 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${(b / 1024 ** 3).toFixed(2)} GB`);
 const fmtUptime = (s: number) => {
@@ -259,14 +262,17 @@ const UsersPage: React.FC<{ users: SystemUser[]; setUsers: React.Dispatch<React.
   const [q, setQ] = useState('');
   const [role, setRole] = useState('');
   const [busy, setBusy] = useState<number | null>(null);
-  const list = users.filter((u) => (!role || u.role === role) && (!q || `${u.name} ${u.email} ${u.workspaceName}`.toLowerCase().includes(q.toLowerCase())));
+  const list = users.filter((u) => {
+    const roleOk = !role || (role === 'superadmin' ? !!u.is_superadmin : u.role === role && !u.is_superadmin);
+    return roleOk && (!q || `${u.name} ${u.email} ${u.workspaceName}`.toLowerCase().includes(q.toLowerCase()));
+  });
 
   const changeRole = async (u: SystemUser, r: string) => {
-    if (!(await confirmDialog(`Ubah peran ${u.email} menjadi ${ROLE_STYLE[r]?.[0] ?? r}?`))) return;
+    if (!(await confirmDialog(`Ubah peran workspace ${u.email} menjadi ${ROLE_STYLE[r]?.[0] ?? r}?`))) return;
     try {
       await api.updateSystemUserRole(u.id, r);
-      setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, role: r } : x)));
-      notify('Peran diperbarui', `${u.email} sekarang ${ROLE_STYLE[r]?.[0] ?? r}.`, 'success');
+      setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, role: r, roleName: ROLE_STYLE[r]?.[0] ?? r } : x)));
+      notify('Peran diperbarui', `${u.email} sekarang ${ROLE_STYLE[r]?.[0] ?? r} di workspace utamanya.`, 'success');
     } catch (e) {
       notify('Gagal mengubah peran', errMsg(e));
     }
@@ -291,7 +297,7 @@ const UsersPage: React.FC<{ users: SystemUser[]; setUsers: React.Dispatch<React.
         <div className="flex flex-wrap items-center gap-2">
           <SearchBox id="cari-user" value={q} onChange={setQ} placeholder="Cari nama, email, atau workspace…" />
           <label className="sr-only" htmlFor="f-role">Filter peran</label>
-          <Select id="f-role" className="input h-10 w-auto" value={role} onChange={(e) => setRole(e.target.value)}><option value="">Semua peran</option>{Object.entries(ROLE_STYLE).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</Select>
+          <Select id="f-role" className="input h-10 w-auto" value={role} onChange={(e) => setRole(e.target.value)}><option value="">Semua peran</option>{['superadmin', 'owner', 'admin', 'member'].map((k) => <option key={k} value={k}>{ROLE_STYLE[k]?.[0] ?? k}</option>)}</Select>
         </div>
         <span className="text-[13px] text-arang-muted">{list.length} pengguna</span>
       </div>
@@ -313,11 +319,16 @@ const UsersPage: React.FC<{ users: SystemUser[]; setUsers: React.Dispatch<React.
                       </div>
                     </td>
                     <td className="px-5 py-3">
-                      {self ? <RolePill role={account?.is_superadmin ? 'superadmin' : u.role} /> : (
+                      {self || u.is_superadmin ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {u.is_superadmin && <RolePill role="superadmin" />}
+                          {!u.is_superadmin && <RolePill role={u.role} />}
+                        </div>
+                      ) : (
                         <>
                           <label className="sr-only" htmlFor={`role-${u.id}`}>Peran {u.name}</label>
-                          <Select id={`role-${u.id}`} className="input input-sm w-auto" value={u.role} onChange={(e) => changeRole(u, e.target.value)}>
-                            {Object.entries(ROLE_STYLE).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}
+                          <Select id={`role-${u.id}`} className="input input-sm w-auto" value={WORKSPACE_ROLES.includes(u.role as (typeof WORKSPACE_ROLES)[number]) ? u.role : 'member'} onChange={(e) => changeRole(u, e.target.value)}>
+                            {WORKSPACE_ROLES.map((k) => <option key={k} value={k}>{ROLE_STYLE[k][0]}</option>)}
                           </Select>
                         </>
                       )}
@@ -437,11 +448,87 @@ const SystemPage: React.FC<{ stats: SystemStats | null }> = ({ stats }) => {
   );
 };
 
+/** Daftar Administrator Sistem (platform_admins): grant & revoke tercatat di audit_events. */
+const PlatformAdminsPanel: React.FC = () => {
+  const { notify, account } = useApp();
+  const [admins, setAdmins] = useState<ApiPlatformAdmin[]>([]);
+  const [email, setEmail] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const load = useCallback(() => {
+    setLoading(true);
+    api.getSystemAdmins().then((r) => setAdmins(r.admins)).catch((e) => notify('Gagal memuat administrator', errMsg(e))).finally(() => setLoading(false));
+  }, [notify]);
+  useEffect(() => { load(); }, [load]);
+
+  const grant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim()) return;
+    setBusy(true);
+    try {
+      const r = await api.grantSystemAdmin({ email: email.trim(), note: note.trim() || undefined });
+      notify('Administrator Sistem ditambahkan', `${r.admin.name} (${r.admin.email}) kini dapat mengakses panel platform.`, 'success');
+      setEmail(''); setNote(''); load();
+    } catch (ex) { notify('Gagal menambah administrator', errMsg(ex)); } finally { setBusy(false); }
+  };
+
+  const revoke = async (a: ApiPlatformAdmin) => {
+    if (!(await confirmDialog(`Cabut akses Administrator Sistem dari ${a.name} (${a.email})?`))) return;
+    setBusy(true);
+    try {
+      await api.revokeSystemAdmin(a.user_id);
+      notify('Akses administrator dicabut', undefined, 'success');
+      load();
+    } catch (ex) { notify('Gagal mencabut administrator', errMsg(ex)); } finally { setBusy(false); }
+  };
+
+  const active = admins.filter((a) => a.active);
+  const revoked = admins.filter((a) => !a.active);
+  return (
+    <Panel title={<span className="flex items-center gap-2"><ShieldCheck size={16} />Administrator Sistem (platform)</span>}>
+      <div className="flex flex-col gap-4">
+        <p className="m-0 text-[13px] text-arang-muted">Administrator Sistem mengelola seluruh platform (paket, pembayaran, pengguna). Daftar ini terpisah dari peran workspace. Minimal satu administrator aktif harus tersisa.</p>
+        <div className="flex flex-col">
+          {loading && !admins.length && <span className="py-3 text-sm text-arang-muted">Memuat…</span>}
+          {active.map((a) => (
+            <div key={a.user_id} className="flex flex-wrap items-center justify-between gap-3 border-t border-line-soft py-3 first:border-0 first:pt-0">
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-semibold">{a.name}{a.user_id === account?.id && <span className="ml-1.5 rounded bg-kunyit-soft px-1.5 text-[10.5px] font-bold" style={{ color: '#6B4A00' }}>Anda</span>}</div>
+                <div className="text-xs text-arang-muted">{a.email} · sejak {day(a.granted_at)}{a.granted_by ? ` · oleh ${a.granted_by.name}` : ' · bootstrap'}{a.note ? ` · ${a.note}` : ''}</div>
+              </div>
+              <button type="button" disabled={busy || active.length <= 1} title={active.length <= 1 ? 'Minimal satu administrator aktif' : 'Cabut akses'} onClick={() => revoke(a)} className="btn btn-outline btn-sm text-danger disabled:opacity-50"><Trash2 size={14} />Cabut</button>
+            </div>
+          ))}
+        </div>
+        <form onSubmit={grant} className="flex flex-wrap items-end gap-2 rounded-xl bg-canvas p-3">
+          <div className="min-w-[220px] flex-1"><label className="field-label" htmlFor="adm-email">Email pengguna terdaftar</label><input id="adm-email" type="email" required className="input input-sm" placeholder="nama@perusahaan.com" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+          <div className="min-w-[180px] flex-1"><label className="field-label" htmlFor="adm-note">Catatan (opsional)</label><input id="adm-note" className="input input-sm" maxLength={255} placeholder="Alasan pemberian akses" value={note} onChange={(e) => setNote(e.target.value)} /></div>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !email.trim()}><Plus size={14} />Jadikan Administrator</button>
+        </form>
+        {revoked.length > 0 && (
+          <details className="text-[13px]">
+            <summary className="cursor-pointer font-semibold text-arang-muted">Riwayat akses yang dicabut ({revoked.length})</summary>
+            <div className="mt-2 flex flex-col">
+              {revoked.map((a) => (
+                <div key={a.user_id} className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft py-2 text-arang-muted">
+                  <span>{a.name} · {a.email}</span>
+                  <span className="text-xs">dicabut {a.revoked_at ? day(a.revoked_at) : '–'}</span>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+      </div>
+    </Panel>
+  );
+};
+
 /* ───────────────────────── Kerangka panel ───────────────────────── */
 
 export const AdminConsole: React.FC<{ section: AdminSection }> = ({ section }) => {
   const { account, me, notify, logout, workspace } = useApp();
-  const isSuper = account?.is_superadmin === true || me.role === 'superadmin';
+  const isSuper = account?.is_superadmin === true;
   const [stats, setStats] = useState<SystemStats | null>(null);
   const [workspaces, setWorkspaces] = useState<SystemWorkspace[]>([]);
   const [users, setUsers] = useState<SystemUser[]>([]);
@@ -550,7 +637,7 @@ export const AdminConsole: React.FC<{ section: AdminSection }> = ({ section }) =
           </div>
           {section === 'ringkasan' && <Dashboard stats={stats} workspaces={workspaces} users={users} pay={pay} review={review} />}
           {section === 'workspace' && <WorkspacesPage workspaces={workspaces} reload={() => void load()} />}
-          {section === 'pengguna' && <UsersPage users={users} setUsers={setUsers} />}
+          {section === 'pengguna' && <div className="flex flex-col gap-6"><UsersPage users={users} setUsers={setUsers} /><PlatformAdminsPanel /></div>}
           {section === 'paket' && <PlansEditor />}
           {section === 'pembayaran' && <AdminPaymentsPanel withSettings={false} onAwaiting={onAwaiting} />}
           {section === 'pengaturan' && <SettingsPage onSaved={() => void load()} />}

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db';
 import { cleanDemoData } from '../src/services/demoCleanup';
 import request from 'supertest';
-import { app, auth, push, pull, resetDb, signUp } from './helpers';
+import { app, auth, push, pull, resetDb, setRole, signUp } from './helpers';
 
 
 beforeEach(async () => {
@@ -62,7 +62,7 @@ describe('pembersihan data contoh lama', () => {
     await push(owner.token, [{ c: 'projects', id: 'p-ops', data: { id: 'p-ops', name: 'Laporan Operasional Q4', status: 'active' } }]).expect(200);
     await request(app).post('/api/system/demo-cleanup').set(auth(owner.token)).send({ apply: true }).expect(403);
     const s = await signUp('Super');
-    await prisma.users.update({ where: { id: BigInt(s.id) }, data: { is_superadmin: true } });
+    await setRole(s.id, 'superadmin');
     const pv = await request(app).post('/api/system/demo-cleanup').set(auth(s.token)).send({}).expect(200);
     expect(pv.body).toMatchObject({ total: 1, applied: false });
     const ok = await request(app).post('/api/system/demo-cleanup').set(auth(s.token)).send({ apply: true }).expect(200);

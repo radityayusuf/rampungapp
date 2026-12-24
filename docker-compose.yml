@@ -45,6 +45,9 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        # Harus relatif: nginx meneruskan /api ke service backend.
+        VITE_API_URL: "/api"
     container_name: rampung-frontend
     restart: unless-stopped
     ports:
