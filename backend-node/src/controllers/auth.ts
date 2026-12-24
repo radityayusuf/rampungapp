@@ -6,10 +6,12 @@ import { AuthRequest } from '../types';
 import { verifyGoogleCredential } from '../google';
 import { emailLayout, escapeHtml, sendMail } from '../mail';
 import { isStr, parseEmail, parseName } from '../validation';
-import { isSuperadminUser } from '../superadmin';
+import { bootstrapPlatformAdmin, isBootstrapEmail, isPlatformAdmin } from '../superadmin';
 import { memberLimitError } from '../services/workspacePlan';
 import { createWorkspace } from '../services/catalog';
-import { createUserWorkspace, defaultMembership, effectiveRole } from '../services/membership';
+import { addMember, createUserWorkspace, defaultMembership } from '../services/membership';
+import { normalizePermissions, resolveMemberAccess } from '../services/authz';
+import { applyInviteProject } from '../services/projectAccess';
 
 export const RESET_MINUTES = 60;
 
@@ -46,14 +48,29 @@ async function issueToken(userId: bigint | number) {
 export async function presentUser(user: any) {
   let wsId: bigint | null = null;
   let role = 'member';
-  if (user.workspace_id !== undefined && user.role !== undefined) {
+  let roleName = 'Anggota';
+  let permissions: string[] = [];
+  let isSuper: boolean;
+
+  if (user.workspace_id !== undefined && user.permissions !== undefined) {
+    // Objek req.user (sudah diresolusi middleware): pakai izin workspace aktif.
     wsId = user.workspace_id ? BigInt(user.workspace_id) : null;
     role = user.role;
+    roleName = user.role_name ?? role;
+    permissions = normalizePermissions(user.permissions);
+    isSuper = user.is_superadmin === true;
   } else {
+    if (isBootstrapEmail(user.email, user.email_verified_at)) {
+      await bootstrapPlatformAdmin(user).catch(() => undefined);
+    }
+    isSuper = await isPlatformAdmin(user.id);
     const m = await defaultMembership(user);
     if (m) {
       wsId = m.workspace_id;
-      role = effectiveRole(user, m.role);
+      const access = await resolveMemberAccess(m);
+      role = access.key;
+      roleName = access.name;
+      permissions = access.permissions;
     }
   }
   let wsName = '';
@@ -66,11 +83,16 @@ export async function presentUser(user: any) {
     name: user.name,
     email: user.email,
     role,
+    role_name: roleName,
+    permissions,
     workspace_id: wsId ? Number(wsId) : null,
     workspace_name: wsName,
-    is_superadmin: isSuperadminUser(user),
+    is_superadmin: isSuper,
   };
 }
+
+/** Kunci pendaftaran yang sedang diproses (per email) agar permintaan serentak tidak menghitung hash berulang. */
+const pendingRegistrations = new Set<string>();
 
 export async function register(req: AuthRequest, res: Response): Promise<void> {
   const body = req.body ?? {};
@@ -88,7 +110,11 @@ export async function register(req: AuthRequest, res: Response): Promise<void> {
     return;
   }
 
-  const existing = await prisma.users.findUnique({ where: { email: email.toLowerCase() } });
+  const regKey = email.toLowerCase();
+  if (pendingRegistrations.has(regKey)) { res.status(422).json({ message: 'Email ini sudah terdaftar.' }); return; }
+  pendingRegistrations.add(regKey);
+  try {
+  const existing = await prisma.users.findUnique({ where: { email: regKey } });
   if (existing) { res.status(422).json({ message: 'Email ini sudah terdaftar.' }); return; }
 
   let invite: any = null;
@@ -117,9 +143,8 @@ export async function register(req: AuthRequest, res: Response): Promise<void> {
       },
     });
     if (invite) {
-      await tx.workspace_members.create({
-        data: { workspace_id: invite.workspace_id, user_id: newUser.id, role: invite.role, joined_at: new Date() },
-      });
+      await addMember(tx, invite.workspace_id, newUser.id, invite.role_id ?? invite.role);
+      await applyInviteProject(tx, invite, newUser.id);
       await tx.invites.update({ where: { id: invite.id }, data: { accepted_at: new Date() } });
       return newUser;
     }
@@ -134,6 +159,9 @@ export async function register(req: AuthRequest, res: Response): Promise<void> {
 
   const token = await issueToken(user.id);
   res.status(201).json({ token, user: await presentUser(user) });
+  } finally {
+    pendingRegistrations.delete(regKey);
+  }
 }
 
 export async function login(req: AuthRequest, res: Response): Promise<void> {
@@ -185,9 +213,8 @@ export async function googleAuth(req: AuthRequest, res: Response): Promise<void>
         },
       });
       if (invite) {
-        await tx.workspace_members.create({
-          data: { workspace_id: invite.workspace_id, user_id: newUser.id, role: invite.role, joined_at: new Date() },
-        });
+        await addMember(tx, invite.workspace_id, newUser.id, invite.role_id ?? invite.role);
+        await applyInviteProject(tx, invite, newUser.id);
         await tx.invites.update({ where: { id: invite.id }, data: { accepted_at: new Date() } });
         return newUser;
       }

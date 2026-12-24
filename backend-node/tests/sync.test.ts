@@ -164,8 +164,12 @@ describe('sinkronisasi: hak akses per peran', () => {
     const original = { id: 'p1', name: 'Asli', status: 'active' };
     await push(owner.token, [{ c: 'projects', id: 'p1', data: original }]).expect(200);
     await push(outsider.token, [{ c: 'projects', id: 'p1', data: null }]);
+    // Peran selalu dibaca dari database (role_id), bukan dari salinan di klien.
     await prisma.workspace_members.updateMany({ where: { user_id: BigInt(member.me.slice(1)) }, data: { role: 'admin' } });
+    const adminRole = await prisma.roles.findFirst({ where: { key: 'admin', workspace: { members: { some: { user_id: BigInt(member.me.slice(1)) } } } }, select: { id: true } });
+    await prisma.workspace_members.updateMany({ where: { user_id: BigInt(member.me.slice(1)) }, data: { role_id: adminRole?.id ?? null } });
     await prisma.workspace_members.updateMany({ where: { user_id: BigInt(member.me.slice(1)) }, data: { role: 'member' } });
+    await prisma.workspace_members.updateMany({ where: { user_id: BigInt(member.me.slice(1)) }, data: { role_id: null } });
     await push(member.token, [{ c: 'projects', id: 'p1', data: null }]).expect(403); // peran selalu dibaca dari database
     expect((await pull(owner.token)).body.collections.projects).toMatchObject([original]);
   });

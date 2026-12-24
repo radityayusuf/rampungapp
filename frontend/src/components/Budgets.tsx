@@ -28,7 +28,8 @@ const PERIODS: { key: string; label: string; start: () => string; end: () => str
 
 /** Anggaran periode: jumlah dana per rentang tanggal, opsional per proyek. */
 export const BudgetSection: React.FC = () => {
-  const { projects, canManage, mode, notify } = useApp();
+  const { projects, can, mode, notify } = useApp();
+  const canManage = can('keuangan.manage');
   const server = mode === 'server';
   const [rows, setRows] = useState<ApiBudget[]>([]);
   const [open, setOpen] = useState(false);

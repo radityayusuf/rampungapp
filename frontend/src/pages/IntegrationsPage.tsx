@@ -22,7 +22,9 @@ const Icon: React.FC<{ bg: string; children: React.ReactNode }> = ({ bg, childre
 );
 
 export const IntegrationsPage: React.FC = () => {
-  const { workspace, tasks, projects, me, mode, integrations, refreshIntegrations, canManage, setModal, notify } = useApp();
+  const { workspace, tasks, projects, me, mode, integrations, refreshIntegrations, can, setModal, notify } = useApp();
+  const canSend = can('integrasi.send');
+  const canViewLogs = can('integrasi.view');
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
   const [tokens, setTokens] = useState<ApiToken[]>([]);
   const [name, setName] = useState('');
@@ -35,11 +37,14 @@ export const IntegrationsPage: React.FC = () => {
   const server = mode === 'server';
 
   const load = useCallback(() => { if (server) api.tokens().then((r) => setTokens(r.tokens)).catch(() => undefined); }, [server]);
-  const loadLogs = useCallback(() => { if (server && canManage) api.integrationLogs().then((r) => setLogs(r.logs)).catch(() => undefined); }, [server, canManage]);
+  const loadLogs = useCallback(() => { if (server && canViewLogs) api.integrationLogs().then((r) => setLogs(r.logs)).catch(() => undefined); }, [server, canViewLogs]);
   useEffect(load, [load]);
   useEffect(() => { loadLogs(); }, [loadLogs]);
   useEffect(() => { void refreshIntegrations(); }, [refreshIntegrations]);
 
+  if (!canViewLogs) {
+    return <div className="px-4 py-6 sm:px-8"><Empty title="Akses terbatas" text="Peran Anda tidak memiliki izin melihat integrasi." /></div>;
+  }
   if (!workspace.enabledModules.integrations) {
     return <div className="px-4 py-6 sm:px-8"><Empty title="Modul Integrasi belum aktif" text="Aktifkan lewat Toko modul (tersedia di paket Bisnis)."><button type="button" className="btn btn-primary mt-2" onClick={() => setModal('modules')}>Buka Toko modul</button></Empty></div>;
   }
@@ -185,7 +190,7 @@ export const IntegrationsPage: React.FC = () => {
             <span className="text-[13px] text-arang-muted">Uji pengiriman pesan ke channel lewat Incoming Webhook. Hanya alamat webhook resmi Slack (hooks.slack.com) dan Discord (discord.com/api/webhooks) yang diterima. Pengiriman otomatis saat tugas selesai belum tersedia.</span>
           </div>
         </div>
-        {!server ? <span className="text-sm text-arang-muted">Tersedia setelah masuk dengan akun.</span> : !canManage ? <span className="text-sm text-arang-muted">Hanya pemilik atau admin yang dapat mengirim webhook.</span> : (
+        {!server ? <span className="text-sm text-arang-muted">Tersedia setelah masuk dengan akun.</span> : !canSend ? <span className="text-sm text-arang-muted">Peran Anda tidak memiliki izin mengirim webhook.</span> : (
           <form onSubmit={testWebhook} className="flex flex-col gap-3">
             <div className="flex flex-wrap items-end gap-3">
               <div className="w-40"><Field label="Layanan" htmlFor="wh-srv"><Select id="wh-srv" className="input input-sm h-11" value={webhookService} onChange={(e) => setWebhookService(e.target.value as 'slack' | 'discord')}><option value="discord">Discord</option><option value="slack">Slack</option></Select></Field></div>
@@ -197,14 +202,14 @@ export const IntegrationsPage: React.FC = () => {
         )}
       </section>
 
-      <WebhookEndpoints server={server} canManage={canManage} />
+      <WebhookEndpoints server={server} canManage={can('integrasi.manage')} canSend={canSend} />
 
       <section className="card flex flex-col gap-3 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="card-title">Log integrasi</h2>
-          {server && canManage && <button type="button" className="btn btn-outline btn-sm" onClick={loadLogs}>Muat ulang</button>}
+          {server && canViewLogs && <button type="button" className="btn btn-outline btn-sm" onClick={loadLogs}>Muat ulang</button>}
         </div>
-        {!server ? <span className="text-sm text-arang-muted">Log tersedia setelah masuk dengan akun.</span> : !canManage ? <span className="text-sm text-arang-muted">Hanya pemilik atau admin yang dapat melihat log.</span> : !logs.length ? <span className="text-sm text-arang-muted">Belum ada aktivitas integrasi.</span> : (
+        {!server ? <span className="text-sm text-arang-muted">Log tersedia setelah masuk dengan akun.</span> : !canViewLogs ? <span className="text-sm text-arang-muted">Peran Anda tidak memiliki izin melihat log.</span> : !logs.length ? <span className="text-sm text-arang-muted">Belum ada aktivitas integrasi.</span> : (
           <div className="flex flex-col">
             {logs.map((l) => (
               <div key={l.id} className="flex flex-wrap items-center gap-2 border-t border-line-soft py-2 text-sm first:border-0 first:pt-0">

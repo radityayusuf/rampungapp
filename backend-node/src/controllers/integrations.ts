@@ -9,9 +9,9 @@ import { requirePlan } from '../services/workspacePlan';
 import { WhatsAppError, getAccountInfo, isWhatsAppConfigured, normalizePhone, sendText } from '../services/whatsapp';
 import { validateWebhook } from '../services/webhookGuard';
 import { logIntegration } from '../services/integrationLog';
+import { hasPermission } from '../services/authz';
 
-const isAdmin = (u: AuthRequest['user']) => !!u && (u.role === 'owner' || u.role === 'admin' || u.role === 'superadmin');
-const denyAdmin = (res: Response) => res.status(403).json({ message: 'Hanya pemilik atau admin yang boleh melakukan ini.' });
+const denyAdmin = (res: Response) => res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin memakai integrasi ini.' });
 const notConfigured = (res: Response, what: string, hint: string) =>
   res.status(503).json({ configured: false, message: `${what} belum dikonfigurasi di server. ${hint}` });
 
@@ -46,7 +46,7 @@ export async function getStatus(req: AuthRequest, res: Response): Promise<void> 
 // ─── WhatsApp (Meta Cloud API) ───
 
 export async function sendWhatsApp(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void denyAdmin(res);
+  if (!hasPermission(req.user, 'integrasi.send')) return void denyAdmin(res);
   if (!(await requirePlan(res, req.user!.workspace_id!, 'bisnis', 'Integrasi WhatsApp'))) return;
   if (!isWhatsAppConfigured()) {
     return void notConfigured(res, 'WhatsApp', 'Isi WHATSAPP_TOKEN dan WHATSAPP_PHONE_NUMBER_ID (WhatsApp Business Cloud API) di backend.');
@@ -77,6 +77,11 @@ export async function sendWhatsApp(req: AuthRequest, res: Response): Promise<voi
 // ─── Asisten AI ───
 
 export async function aiBreakdownTask(req: AuthRequest, res: Response): Promise<void> {
+  // Asisten AI membantu mengerjakan tugas: cukup izin kelola tugas (modul & paket tetap digerbang requirePlan).
+  if (!hasPermission(req.user, 'proyek.manage')) {
+    res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin memakai asisten AI untuk tugas.' });
+    return;
+  }
   const title = req.body?.title;
   const description = req.body?.description;
   if (!isStr(title) || title.trim().length === 0 || title.length > 200) {
@@ -103,6 +108,10 @@ export async function aiBreakdownTask(req: AuthRequest, res: Response): Promise<
 
 /** Ringkasan proyek dihitung dari data workspace di server, bukan dari data kiriman klien. */
 export async function aiSummarizeProject(req: AuthRequest, res: Response): Promise<void> {
+  if (!hasPermission(req.user, 'proyek.view')) {
+    res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin melihat proyek.' });
+    return;
+  }
   const wsId = req.user?.workspace_id;
   if (!wsId) {
     res.status(401).json({ message: 'Sesi tidak valid.' });
@@ -176,7 +185,7 @@ export async function aiSummarizeProject(req: AuthRequest, res: Response): Promi
 // ─── Webhook Slack / Discord ───
 
 export async function sendWebhook(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void denyAdmin(res);
+  if (!hasPermission(req.user, 'integrasi.send')) return void denyAdmin(res);
   if (!(await requirePlan(res, req.user!.workspace_id!, 'bisnis', 'Integrasi Slack/Discord'))) return;
 
   const check = validateWebhook(req.body?.webhookUrl, req.body?.service);

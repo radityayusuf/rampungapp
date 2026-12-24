@@ -8,17 +8,18 @@ import { fmtDue, isOverdue } from '../lib/format';
 
 /** Baris tiket ala Jira "Your work": ikon jenis, judul, kunci · proyek, prioritas, status, tenggat, penanggung jawab. */
 export const WorkItemRow: React.FC<{ t: Task; meta?: React.ReactNode; checkable?: boolean; first?: boolean }> = ({ t, meta, checkable, first }) => {
-  const { projects, taskKey, moveTask } = useApp();
+  const { projects, taskKey, moveTask, canWorkProject } = useApp();
   const p = projects.find((x) => x.id === t.projectId);
   const done = t.status === 'done';
+  const canWork = canWorkProject(t.projectId);
   return (
     <div className={`group flex min-h-[52px] items-center gap-3 px-3 py-2 transition-colors hover:bg-canvas-subtle sm:px-4 ${first ? '' : 'border-t border-line-soft'}`}>
-      {checkable ? (
+      {checkable && canWork ? (
         <button type="button" aria-label={done ? 'Buka kembali' : 'Tandai rampung'} onClick={() => moveTask(t.id, done ? 'in_progress' : 'done')} className="flex h-[18px] w-[18px] shrink-0 cursor-pointer items-center justify-center rounded border-2 p-0 transition-colors" style={{ borderColor: done ? '#0F9D8A' : '#C9CEC8', background: done ? '#0F9D8A' : '#fff' }}>
           {done && <Check size={12} color="#fff" strokeWidth={3.5} />}
         </button>
       ) : (
-        <IssueTypeIcon milestone={t.isMilestone} />
+        <IssueTypeIcon milestone={t.isMilestone} type={t.type} />
       )}
       <a href={href.tugas(t.id)} className="flex min-w-0 flex-1 flex-col leading-tight" style={{ color: '#1F2933' }}>
         <span className="truncate text-[14px] font-medium" style={done ? { textDecoration: 'line-through', color: '#5B6670' } : undefined}>{t.title}</span>

@@ -5,6 +5,12 @@ export type Priority = 'low' | 'medium' | 'high';
 // Kolom board: Ide → Dikerjakan → Review → Rampung
 export type TaskStatus = 'todo' | 'in_progress' | 'review' | 'done';
 
+export type IssueType = 'task' | 'story' | 'bug' | 'epic';
+export type SprintStatus = 'planned' | 'active' | 'completed';
+export type VersionStatus = 'unreleased' | 'released' | 'archived';
+export type Swimlane = 'none' | 'assignee' | 'priority' | 'epic' | 'label';
+export type SavedFilterViewType = 'board' | 'list';
+
 export interface User {
   id: string;
   name: string;
@@ -15,7 +21,9 @@ export interface User {
   phone?: string;
   /** Jalur foto profil di server, mis. /avatars/u1-….jpg. */
   avatarUrl?: string;
-  role: 'owner' | 'admin' | 'member' | 'client' | 'superadmin';
+  /** Key peran workspace (bawaan atau kustom, mis. owner/admin/member/finance/viewer). */
+  role: string;
+  roleName?: string;
   title?: string;
 }
 
@@ -57,6 +65,17 @@ export interface Task {
   startDate: string; // YYYY-MM-DD
   dueDate: string; // YYYY-MM-DD
   isMilestone?: boolean;
+  type: IssueType;
+  /** Epic induk (id task berjenis epic) di proyek yang sama; kosong bila tidak ada. */
+  epicId: string;
+  /** Sprint tempat tugas direncanakan/dikerjakan; kosong berarti Backlog. */
+  sprintId: string;
+  /** Estimasi ukuran tugas (story point); null dipakai lokal untuk mengosongkan nilai. */
+  storyPoints?: number | null;
+  /** Komponen proyek tempat tugas ini berada; kosong bila tanpa komponen. */
+  componentId: string;
+  /** Versi rilis proyek yang memperbaiki/menyertakan tugas ini; kosong bila tanpa versi. */
+  fixVersionId: string;
   estimatedHours?: number;
   loggedSeconds: number;
   subtasks: Subtask[];
@@ -66,6 +85,13 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
   completedAt?: string;
+}
+
+export type ProjectRole = 'manager' | 'member' | 'viewer';
+
+export interface ProjectMember {
+  userId: string;
+  role: ProjectRole;
 }
 
 export interface Project {
@@ -84,8 +110,78 @@ export interface Project {
   status: 'active' | 'completed' | 'on_hold';
   docsContent: string;
   memberIds: string[];
+  /** Pembuat/pemilik proyek; selalu Manajer. */
+  ownerId?: string;
+  /** Keanggotaan proyek beserta perannya (dari server). */
+  members?: ProjectMember[];
+  /** Peran efektif pengguna saat ini pada proyek ini (null = bukan anggota proyek). */
+  myRole?: ProjectRole | null;
   clientPortalEnabled: boolean;
   portalToken?: string;
+  /** Fitur opsional per proyek: Epic dan Sprint/Backlog. */
+  enableEpics: boolean;
+  enableSprints: boolean;
+  boardSwimlane: Swimlane;
+  /** Batas WIP per status board (kosong = tanpa batas). */
+  wipLimits: Partial<Record<TaskStatus, number>>;
+}
+
+export interface Sprint {
+  id: string;
+  projectId: string;
+  name: string;
+  goal: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  status: SprintStatus;
+  createdBy?: string;
+}
+
+export interface Component {
+  id: string;
+  projectId: string;
+  name: string;
+  description: string;
+  leadId?: string;
+}
+
+export interface ProjectVersion {
+  id: string;
+  projectId: string;
+  name: string;
+  description: string;
+  status: VersionStatus;
+  startDate: string; // YYYY-MM-DD
+  releaseDate: string; // YYYY-MM-DD
+}
+
+/** Filter papan/daftar proyek yang dapat disimpan bersama. */
+export interface ProjectFilterQuery {
+  q?: string;
+  who?: string;
+  prio?: string;
+  type?: string;
+  status?: string;
+  epicId?: string;
+  componentId?: string;
+  fixVersionId?: string;
+  hasPoints?: boolean;
+  onlyMine?: boolean;
+  onlyHigh?: boolean;
+  onlyDueSoon?: boolean;
+  onlyAttach?: boolean;
+  sprintScope?: 'all' | 'active';
+}
+
+export interface SavedFilter {
+  id: string;
+  projectId: string;
+  name: string;
+  query: ProjectFilterQuery;
+  isShared: boolean;
+  viewType?: SavedFilterViewType;
+  swimlane?: Swimlane | null;
+  createdBy: string;
 }
 
 export interface Space {
@@ -223,8 +319,18 @@ export interface LeaveRequest {
   status: 'pending' | 'approved' | 'rejected';
 }
 
-export type AutomationTrigger = 'status_changed' | 'task_created' | 'due_soon';
-export type AutomationAction = 'notify_whatsapp' | 'notify_assignee' | 'set_priority_high' | 'notify_client';
+export type AutomationTrigger =
+  | 'status_changed' | 'task_created' | 'due_soon'
+  | 'priority_changed' | 'assignee_changed' | 'comment_added' | 'sprint_completed';
+export type AutomationAction =
+  | 'notify_whatsapp' | 'notify_assignee' | 'set_priority_high' | 'notify_client'
+  | 'set_priority' | 'set_status';
+
+export interface AutomationCondition {
+  projectId?: string;
+  priority?: Priority;
+  type?: IssueType;
+}
 
 export interface AutomationRule {
   id: string;
@@ -232,6 +338,11 @@ export interface AutomationRule {
   trigger: AutomationTrigger;
   triggerValue?: TaskStatus;
   action: AutomationAction;
+  /** Nilai untuk aksi set_status (TaskStatus) atau set_priority (Priority). */
+  actionValue?: TaskStatus | Priority;
+  condition?: AutomationCondition;
+  /** Batasi aturan ke satu proyek (opsional). */
+  projectId?: string;
   isActive: boolean;
   runCount: number;
 }
@@ -242,6 +353,8 @@ export interface Activity {
   text: string;
   taskId?: string;
   projectId?: string;
+  /** Metadata terstruktur untuk perubahan bidang (mis. { field: 'status', from: 'todo', to: 'in_progress' }). */
+  meta?: { field?: string; from?: unknown; to?: unknown } & Record<string, unknown>;
   createdAt: string;
 }
 
@@ -256,7 +369,7 @@ export interface Notification {
   createdAt: string;
 }
 
-export type ProjectView = 'kanban' | 'list' | 'kalender' | 'timeline' | 'tabel' | 'docs';
+export type ProjectView = 'kanban' | 'list' | 'kalender' | 'timeline' | 'tabel' | 'docs' | 'backlog';
 
 export type Route =
   | { page: 'landing' }
@@ -271,7 +384,7 @@ export type Route =
   | { page: 'keuangan' }
   | { page: 'sdm' }
   | { page: 'pengaturan' }
-  | { page: 'anggota' }
+  | { page: 'anggota'; tab?: 'anggota' | 'peran' }
   | { page: 'otomasi' }
   | { page: 'space' }
   | { page: 'template' }

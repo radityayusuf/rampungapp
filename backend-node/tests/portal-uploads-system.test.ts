@@ -3,7 +3,7 @@ import path from 'node:path';
 import request from 'supertest';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db';
-import { app, auth, push, resetDb, signUp, useDefaultPlan, roleOf } from './helpers';
+import { app, auth, push, resetDb, signUp, team, useDefaultPlan, roleOf, setRole } from './helpers';
 
 beforeEach(resetDb);
 
@@ -123,7 +123,7 @@ describe('upload berkas', () => {
 describe('panel Administrator Sistem', () => {
   async function makeSuper() {
     const s = await signUp('Super');
-    await prisma.users.update({ where: { id: BigInt(s.id) }, data: { is_superadmin: true } });
+    await setRole(s.id, 'superadmin');
     return s;
   }
   const get = (p: string, t?: string) => (t ? request(app).get(p).set(auth(t)) : request(app).get(p)).timeout(4000);
@@ -182,7 +182,7 @@ describe('panel Administrator Sistem', () => {
 
   it('ubah peran: hanya nilai yang dikenal; id invalid/tak ada = 4xx', async () => {
     const s = await makeSuper();
-    const v = await signUp('Target');
+    const { member: v } = await team(); // anggota non-pemilik
     const set = (id: string | number, role: unknown) => request(app).patch(`/api/system/users/${id}/role`).set(auth(s.token)).timeout(4000).send({ role });
 
     await set(v.id, 'admin').expect(200);
@@ -193,5 +193,9 @@ describe('panel Administrator Sistem', () => {
       expect(r.status).toBeGreaterThanOrEqual(400);
       expect(r.status).toBeLessThan(500);
     }
+    // Pemilik terakhir workspace tidak bisa diturunkan menjadi anggota lewat panel platform.
+    const owner = (await signUp('Pemilik Tunggal'));
+    await set(owner.id, 'member').expect(422);
+    expect(await roleOf(owner.id)).toBe('owner');
   });
 });

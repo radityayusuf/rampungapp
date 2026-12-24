@@ -65,7 +65,8 @@
 | id | BIGINT UNSIGNED | PK, AI | |
 | workspace_id | BIGINT UNSIGNED | FK → workspaces.id, ON DELETE CASCADE | |
 | user_id | BIGINT UNSIGNED | FK → users.id, ON DELETE CASCADE | |
-| role | ENUM('owner','admin','member') | NOT NULL | |
+| role | ENUM('owner','admin','member') | NOT NULL | kolom lama transisi (kunci tetap `owner`/`admin`; label UI Pemilik/Pengelola); otorisasi memakai `role_id` |
+| role_id | BIGINT UNSIGNED | FK → roles.id, ON DELETE SET NULL | peran workspace (bawaan/kustom) |
 | joined_at | TIMESTAMP | NULL | |
 | created_at | TIMESTAMP | NULL | |
 | updated_at | TIMESTAMP | NULL | |
@@ -117,6 +118,75 @@
 
 **Index:** email, expires_at
 
+### 1.8 permissions
+
+| Kolom | Tipe | Constraint | Keterangan |
+|---|---|---|---|
+| code | VARCHAR(80) | PK | mis. `keuangan.manage`, `proyek.scope_assigned` |
+| page | VARCHAR(40) | NOT NULL | kelompok halaman UI (`proyek`, `keuangan`, …) |
+| category | VARCHAR(10) | NOT NULL | view / manage / extra |
+| label | VARCHAR(120) | NOT NULL | |
+| description | VARCHAR(255) | NULL | |
+| position | INT UNSIGNED | DEFAULT 0 | urutan tampilan |
+
+### 1.9 roles
+
+| Kolom | Tipe | Constraint | Keterangan |
+|---|---|---|---|
+| id | BIGINT UNSIGNED | PK, AI | |
+| workspace_id | BIGINT UNSIGNED | FK → workspaces.id, ON DELETE CASCADE | |
+| key | VARCHAR(50) | NOT NULL | owner/admin/member/finance/viewer atau slug kustom (label UI bawaan: Pemilik/Pengelola/Anggota/Keuangan/Klien) |
+| name | VARCHAR(80) | NOT NULL | |
+| description | VARCHAR(255) | NULL | |
+| is_owner | TINYINT(1) | DEFAULT 0 | peran Pemilik terkunci |
+| is_system | TINYINT(1) | DEFAULT 0 | preset bawaan (bisa diubah izinnya/di-reset, tak bisa dihapus) |
+| position | INT UNSIGNED | DEFAULT 0 | |
+| created_at / updated_at | TIMESTAMP | NULL | |
+
+**Unique:** (workspace_id, key)
+**Index:** workspace_id
+
+### 1.10 role_permissions
+
+| Kolom | Tipe | Constraint | Keterangan |
+|---|---|---|---|
+| role_id | BIGINT UNSIGNED | FK → roles.id, ON DELETE CASCADE | PK komposit |
+| code | VARCHAR(80) | FK → permissions.code, ON DELETE CASCADE | PK komposit |
+
+**PK:** (role_id, code)
+**Index:** code
+
+### 1.11 platform_admins
+
+| Kolom | Tipe | Constraint | Keterangan |
+|---|---|---|---|
+| id | BIGINT UNSIGNED | PK, AI | |
+| user_id | BIGINT UNSIGNED | FK → users.id, ON DELETE CASCADE, UNIQUE | akun di tabel users |
+| granted_by | BIGINT UNSIGNED | FK → users.id, ON DELETE SET NULL, NULL | |
+| granted_at | TIMESTAMP | DEFAULT now | |
+| revoked_at | TIMESTAMP | NULL | diisi saat grant dicabut |
+| note | VARCHAR(255) | NULL | |
+
+**Unique:** user_id
+**Catatan:** sumber kebenaran superadmin platform; `SUPERADMIN_EMAILS` hanya bootstrap.
+
+### 1.12 audit_events
+
+| Kolom | Tipe | Constraint | Keterangan |
+|---|---|---|---|
+| id | BIGINT UNSIGNED | PK, AI | |
+| workspace_id | BIGINT UNSIGNED | NULL | null = aksi level platform |
+| actor_id | BIGINT UNSIGNED | NULL | |
+| action | VARCHAR(80) | NOT NULL | mis. `role.updated`, `member.role_changed`, `admin.granted` |
+| target_type | VARCHAR(40) | NULL | role/user/workspace/payment/… |
+| target_id | VARCHAR(100) | NULL | |
+| meta_json | TEXT | NULL | JSON perubahan |
+| ip | VARCHAR(64) | NULL | |
+| created_at | TIMESTAMP | DEFAULT now | |
+
+**Index:** (workspace_id, created_at), (actor_id, created_at), (action, created_at)
+**Catatan:** hanya ditulis server; tidak pernah menjadi koleksi `/sync`.
+
 ---
 
 ## 2. Domain Proyek & Tugas
@@ -144,10 +214,14 @@
 | name | VARCHAR(200) | NOT NULL | |
 | description | TEXT | NULL | |
 | status | ENUM('active','archived') | DEFAULT 'active' | |
-| owner_id | BIGINT UNSIGNED | FK → users.id, ON DELETE SET NULL | |
+| owner_id | BIGINT UNSIGNED | FK → users.id, ON DELETE SET NULL | pembuat proyek; selalu Manajer proyek |
 | start_date | DATE | NULL | |
 | due_date | DATE | NULL | |
 | template_id | BIGINT UNSIGNED | FK → project_templates.id, ON DELETE SET NULL | |
+| enable_epics | TINYINT(1) | DEFAULT 0 | fitur Epic opsional per proyek |
+| enable_sprints | TINYINT(1) | DEFAULT 0 | fitur Sprint & Backlog opsional per proyek |
+| board_swimlane | VARCHAR(30) | DEFAULT 'none' | none/assignee/priority/epic/label |
+| wip_limits_json | TEXT | NULL | batas WIP per status, mis. {"in_progress":3} |
 | created_at | TIMESTAMP | NULL | |
 | updated_at | TIMESTAMP | NULL | |
 | deleted_at | TIMESTAMP | NULL | soft delete |
@@ -161,7 +235,7 @@
 | id | BIGINT UNSIGNED | PK, AI | |
 | project_id | BIGINT UNSIGNED | FK → projects.id, ON DELETE CASCADE | |
 | user_id | BIGINT UNSIGNED | FK → users.id, ON DELETE CASCADE | |
-| role | ENUM('manager','member') | DEFAULT 'member' | |
+| role | ENUM('manager','member','viewer') | DEFAULT 'member' | Manajer / Anggota / Penonton (hanya baca) |
 | created_at | TIMESTAMP | NULL | |
 | updated_at | TIMESTAMP | NULL | |
 
@@ -174,7 +248,7 @@
 |---|---|---|---|
 | id | BIGINT UNSIGNED | PK, AI | |
 | project_id | BIGINT UNSIGNED | FK → projects.id, ON DELETE CASCADE | |
-| type | ENUM('kanban','list','calendar','timeline','table','docs') | NOT NULL | |
+| type | ENUM('kanban','list','calendar','timeline','table','docs','backlog') | NOT NULL | |
 | config_json | JSON | NULL | |
 | position | INT UNSIGNED | DEFAULT 0 | |
 | created_at | TIMESTAMP | NULL | |
@@ -198,11 +272,17 @@
 | due_date | DATE | NULL | |
 | position | INT UNSIGNED | DEFAULT 0 | |
 | completed_at | TIMESTAMP | NULL | |
+| type | VARCHAR(20) | DEFAULT 'task' | task/story/bug/epic |
+| epic_id | BIGINT UNSIGNED | FK → tasks.id, ON DELETE SET NULL, NULL | self-FK Epic induk multi-level (proyek sama, tanpa siklus) |
+| sprint_id | BIGINT UNSIGNED | FK → sprints.id, ON DELETE SET NULL, NULL | NULL = Backlog |
+| story_points | DECIMAL(6,2) | NULL | poin cerita (boleh kosong) |
+| component_id | BIGINT UNSIGNED | FK → project_components.id, ON DELETE SET NULL, NULL | komponen proyek |
+| fix_version_id | BIGINT UNSIGNED | FK → project_versions.id, ON DELETE SET NULL, NULL | versi/rilis perbaikan |
 | created_at | TIMESTAMP | NULL | |
 | updated_at | TIMESTAMP | NULL | |
 | deleted_at | TIMESTAMP | NULL | soft delete |
 
-**Index:** workspace_id, project_id, parent_task_id, assignee_id, (workspace_id, assignee_id, status), (project_id, status), due_date
+**Index:** workspace_id, project_id, parent_task_id, assignee_id, (workspace_id, assignee_id, status), (project_id, status), due_date, epic_id, sprint_id, component_id, fix_version_id
 
 ### 2.6 task_labels
 
@@ -289,15 +369,94 @@
 | id | BIGINT UNSIGNED | PK, AI | |
 | workspace_id | BIGINT UNSIGNED | FK → workspaces.id, ON DELETE CASCADE | |
 | project_id | BIGINT UNSIGNED | FK → projects.id, ON DELETE CASCADE, NULL | |
-| trigger_type | VARCHAR(80) | NOT NULL | |
-| condition_json | JSON | NULL | |
-| action_json | JSON | NOT NULL | |
+| rid | VARCHAR(100) | NULL | id dari klien (sinkronisasi) |
+| name | VARCHAR(150) | NULL | nama aturan |
+| trigger_type | VARCHAR(80) | NOT NULL | task_created/status_changed/due_soon/priority_changed/assignee_changed/comment_added/sprint_completed |
+| condition_json | TEXT | NULL | kondisi opsional `{projectId?, priority?, type?}` |
+| action_json | TEXT | NOT NULL | `{action, value, actionValue?}`; aksi: notify_assignee/notify_whatsapp/notify_client/set_priority_high/set_priority/set_status |
 | is_active | TINYINT(1) | DEFAULT 1 | |
+| run_count | INT | DEFAULT 0 | jumlah eksekusi berhasil |
 | created_by | BIGINT UNSIGNED | FK → users.id, ON DELETE SET NULL | |
 | created_at | TIMESTAMP | NULL | |
 | updated_at | TIMESTAMP | NULL | |
 
 **Index:** workspace_id, project_id, is_active
+
+### 2.13 sprints
+
+| Kolom | Tipe | Constraint | Keterangan |
+|---|---|---|---|
+| id | BIGINT UNSIGNED | PK, AI | |
+| workspace_id | BIGINT UNSIGNED | FK → workspaces.id, ON DELETE CASCADE | |
+| project_id | BIGINT UNSIGNED | FK → projects.id, ON DELETE CASCADE | |
+| rid | VARCHAR(100) | NULL | id dari klien (sinkronisasi) |
+| name | VARCHAR(150) | NOT NULL | |
+| goal | TEXT | NULL | tujuan sprint |
+| start_date | VARCHAR(10) | NULL | YYYY-MM-DD |
+| end_date | VARCHAR(10) | NULL | YYYY-MM-DD, tidak boleh sebelum mulai |
+| status | VARCHAR(20) | DEFAULT 'planned' | planned/active/completed; hanya satu aktif per proyek |
+| created_by | BIGINT UNSIGNED | NULL | |
+| created_at | TIMESTAMP | NULL | |
+| updated_at | TIMESTAMP | NULL | |
+| deleted_at | TIMESTAMP | NULL | soft delete |
+
+**Index:** workspace_id, project_id, rid
+
+### 2.14 saved_filters
+
+| Kolom | Tipe | Constraint | Keterangan |
+|---|---|---|---|
+| id | BIGINT UNSIGNED | PK, AI | |
+| workspace_id | BIGINT UNSIGNED | FK → workspaces.id, ON DELETE CASCADE | |
+| project_id | BIGINT UNSIGNED | FK → projects.id, ON DELETE CASCADE | |
+| rid | VARCHAR(100) | NULL | id dari klien (sinkronisasi) |
+| name | VARCHAR(150) | NOT NULL | |
+| query_json | TEXT | NOT NULL | filter papan/daftar (q, who, prio, type, status, epicId, componentId, fixVersionId, hasPoints, sprintScope, …) |
+| is_shared | TINYINT(1) | DEFAULT 0 | dibagikan ke anggota proyek; pribadi hanya pembuat & Manajer |
+| view_type | VARCHAR(20) | DEFAULT 'board' | board/list; menentukan tampilan yang dibuka saat filter dipilih |
+| swimlane | VARCHAR(30) | NULL | override swimlane papan (none/assignee/priority/epic/label), NULL = pakai pengaturan proyek |
+| created_by | BIGINT UNSIGNED | NULL | |
+| created_at | TIMESTAMP | NULL | |
+| updated_at | TIMESTAMP | NULL | |
+| deleted_at | TIMESTAMP | NULL | soft delete |
+
+**Index:** workspace_id, project_id, rid
+
+### 2.15 project_components
+
+| Kolom | Tipe | Constraint | Keterangan |
+|---|---|---|---|
+| id | BIGINT UNSIGNED | PK, AI | |
+| workspace_id | BIGINT UNSIGNED | FK → workspaces.id, ON DELETE CASCADE | |
+| project_id | BIGINT UNSIGNED | FK → projects.id, ON DELETE CASCADE | |
+| rid | VARCHAR(100) | NULL | id dari klien (sinkronisasi) |
+| name | VARCHAR(120) | NOT NULL | nama komponen |
+| description | TEXT | NULL | |
+| lead_id | BIGINT UNSIGNED | FK → users.id, ON DELETE SET NULL, NULL | penanggung jawab komponen |
+| created_at | TIMESTAMP | NULL | |
+| updated_at | TIMESTAMP | NULL | |
+| deleted_at | TIMESTAMP | NULL | soft delete |
+
+**Index:** workspace_id, project_id, rid
+
+### 2.16 project_versions
+
+| Kolom | Tipe | Constraint | Keterangan |
+|---|---|---|---|
+| id | BIGINT UNSIGNED | PK, AI | |
+| workspace_id | BIGINT UNSIGNED | FK → workspaces.id, ON DELETE CASCADE | |
+| project_id | BIGINT UNSIGNED | FK → projects.id, ON DELETE CASCADE | |
+| rid | VARCHAR(100) | NULL | id dari klien (sinkronisasi) |
+| name | VARCHAR(150) | NOT NULL | nama versi/rilis |
+| description | TEXT | NULL | |
+| status | VARCHAR(20) | DEFAULT 'unreleased' | unreleased/released/archived |
+| start_date | VARCHAR(10) | NULL | YYYY-MM-DD |
+| release_date | VARCHAR(10) | NULL | YYYY-MM-DD |
+| created_at | TIMESTAMP | NULL | |
+| updated_at | TIMESTAMP | NULL | |
+| deleted_at | TIMESTAMP | NULL | soft delete |
+
+**Index:** workspace_id, project_id, rid
 
 ---
 

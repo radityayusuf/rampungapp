@@ -2,7 +2,7 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db';
 import { effectivePlan, quote, sanitizeModules, addMonths } from '../src/services/plans';
-import { app, auth, push, resetDb, setPlan, signUp, team } from './helpers';
+import { app, auth, push, resetDb, setPlan, setRole, signUp, team } from './helpers';
 
 const ws = async (id: number) => (await prisma.workspaces.findUnique({ where: { id: BigInt(id) } }))!;
 const billing = (t: string) => request(app).get('/api/billing').set(auth(t));
@@ -159,6 +159,12 @@ describe('uji coba Pro 14 hari', () => {
     await request(app).post('/api/billing/trial').set(auth(member.token)).expect(403);
     const r = await request(app).post('/api/billing/trial').set(auth(owner.token)).expect(200);
     expect(r.body).toMatchObject({ plan: 'pro', trial: true });
+    // Uji coba Pro otomatis memasang 1 modul bisnis (Time Tracking) supaya menu tidak ke lock.
+    const mods = await prisma.workspace_modules.findMany({
+      where: { workspace_id: BigInt(owner.workspaceId) },
+      select: { module: { select: { code: true } } },
+    });
+    expect(mods.map((m) => m.module.code)).toEqual(expect.arrayContaining(['time_tracking']));
     const days = (new Date(r.body.planUntil).getTime() - Date.now()) / 864e5;
     expect(Math.round(days)).toBe(14);
     await request(app).post('/api/billing/trial').set(auth(owner.token)).expect(409);
@@ -179,7 +185,7 @@ describe('superadmin menetapkan paket', () => {
     const set = (t: string, body: object, id = a.workspaceId) => request(app).patch(`/api/system/workspaces/${id}/plan`).set(auth(t)).send(body);
 
     await set(a.token, { plan: 'enterprise' }).expect(403);
-    await prisma.users.update({ where: { id: BigInt(s.id) }, data: { is_superadmin: true } });
+    await setRole(s.id, 'superadmin');
     await set(s.token, { plan: 'emas' }).expect(422);
     await set(s.token, { plan: 'pro', until: '2000-01-01' }).expect(422);
     await set(s.token, { plan: 'pro', until: '2999-01-01' }).expect(422); // di luar rentang TIMESTAMP MySQL
@@ -187,7 +193,20 @@ describe('superadmin menetapkan paket', () => {
 
     await set(s.token, { plan: 'enterprise' }).expect(200);
     expect((await billing(a.token)).body).toMatchObject({ plan: 'enterprise', planUntil: null });
+    // Paket Enterprise otomatis memasang semua modul bisnis, jadi menu tidak ke lock.
+    const mods = await prisma.workspace_modules.findMany({
+      where: { workspace_id: BigInt(a.workspaceId) },
+      select: { module: { select: { code: true } } },
+    });
+    expect(mods.map((m) => m.module.code).sort()).toEqual(['crm', 'finance', 'hr', 'time_tracking']);
     const ws = (await request(app).get('/api/system/workspaces').set(auth(s.token))).body.workspaces.find((w: { id: number }) => w.id === a.workspaceId);
     expect(ws.plan).toBe('enterprise');
+    // Turun ke Pro: hanya 1 modul bisnis (time_tracking) yang tersisa.
+    await set(s.token, { plan: 'pro' }).expect(200);
+    const modsPro = await prisma.workspace_modules.findMany({
+      where: { workspace_id: BigInt(a.workspaceId) },
+      select: { module: { select: { code: true } } },
+    });
+    expect(modsPro.map((m) => m.module.code).sort()).toEqual(['time_tracking']);
   });
 });

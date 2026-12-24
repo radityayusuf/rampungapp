@@ -1,23 +1,12 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db';
-import { isSuperadminUser } from '../superadmin';
 import { createWorkspace as createCatalogWorkspace } from './catalog';
+import { DEFAULT_ROLE_MAP, ensureWorkspaceRoles, resolveMemberAccess } from './authz';
 
 export type WorkspaceRole = 'owner' | 'admin' | 'member';
 type Db = Prisma.TransactionClient | typeof prisma;
 
 export const MAX_OWNED_WORKSPACES = 10;
-
-/**
- * Peran efektif pada satu workspace. Superadmin platform tampil sebagai "superadmin"
- * di workspace yang dimilikinya (owner); di workspace orang lain mengikuti perannya di sana.
- */
-export function effectiveRole(
-  user: { is_superadmin?: boolean; email: string; email_verified_at: Date | null },
-  memberRole: string,
-): string {
-  return memberRole === 'owner' && isSuperadminUser(user) ? 'superadmin' : memberRole;
-}
 
 export async function membershipOf(db: Db, workspaceId: bigint, userId: bigint) {
   return db.workspace_members.findUnique({
@@ -25,11 +14,42 @@ export async function membershipOf(db: Db, workspaceId: bigint, userId: bigint) 
   });
 }
 
-export async function addMember(db: Db, workspaceId: bigint, userId: bigint, role: WorkspaceRole) {
+/** Petakan key role ke enum lama (kolom transisi). Role kustom menjadi 'member'. */
+export function legacyRoleOf(key: string): WorkspaceRole {
+  return key === 'owner' || key === 'admin' ? key : 'member';
+}
+
+/**
+ * Tambah anggota dengan role tertentu (role_id diutamakan; key dipakai untuk fallback).
+ * Kolom enum `role` tetap diisi agar kompatibel selama masa transisi.
+ */
+export async function addMember(
+  db: Db,
+  workspaceId: bigint,
+  userId: bigint,
+  role: bigint | string = 'member',
+) {
+  let roleId: bigint | null = null;
+  let key = typeof role === 'string' ? role : 'member';
+  if (typeof role === 'bigint') {
+    const found = await db.roles.findUnique({ where: { id: role }, select: { id: true, key: true, workspace_id: true } });
+    if (found && found.workspace_id === workspaceId) {
+      roleId = found.id;
+      key = found.key;
+    }
+  } else {
+    let found = await db.roles.findUnique({ where: { workspace_id_key: { workspace_id: workspaceId, key: role } }, select: { id: true, key: true } });
+    if (!found) {
+      const roles = await ensureWorkspaceRoles(db, workspaceId);
+      const id = roles.get(role);
+      if (id) found = { id, key: role };
+    }
+    if (found) { roleId = found.id; key = found.key; }
+  }
   return db.workspace_members.upsert({
     where: { workspace_id_user_id: { workspace_id: workspaceId, user_id: userId } },
-    create: { workspace_id: workspaceId, user_id: userId, role, joined_at: new Date() },
-    update: {},
+    create: { workspace_id: workspaceId, user_id: userId, role: legacyRoleOf(key), role_id: roleId, joined_at: new Date() },
+    update: { role: legacyRoleOf(key), role_id: roleId },
   });
 }
 
@@ -42,7 +62,11 @@ export async function createUserWorkspace(db: Prisma.TransactionClient, userId: 
 
 /** Daftar workspace seorang pengguna, untuk pemilih workspace. */
 export async function workspacesOf(userId: bigint) {
-  const rows = await prisma.workspace_members.findMany({ where: { user_id: userId }, orderBy: { id: 'asc' } });
+  const rows = await prisma.workspace_members.findMany({
+    where: { user_id: userId },
+    orderBy: { id: 'asc' },
+    include: { role_ref: { select: { key: true, name: true } } },
+  });
   if (!rows.length) return [];
   const ids = rows.map((r) => r.workspace_id);
   const [wss, counts] = await Promise.all([
@@ -56,7 +80,12 @@ export async function workspacesOf(userId: bigint) {
   const n = new Map(counts.map((c) => [c.workspace_id, c._count.id]));
   return rows
     .filter((r) => ws.has(r.workspace_id))
-    .map((r) => ({ workspace: ws.get(r.workspace_id)!, role: r.role as WorkspaceRole, members: n.get(r.workspace_id) ?? 1 }));
+    .map((r) => ({
+      workspace: ws.get(r.workspace_id)!,
+      role: r.role_ref?.key ?? r.role,
+      roleName: r.role_ref?.name ?? DEFAULT_ROLE_MAP.get(r.role)?.name ?? r.role,
+      members: n.get(r.workspace_id) ?? 1,
+    }));
 }
 
 /**
@@ -71,11 +100,14 @@ export async function defaultMembership(user: { id: bigint; default_workspace_id
   const rows = await prisma.workspace_members.findMany({
     where: { user_id: user.id },
     orderBy: [{ id: 'asc' }],
-    select: { workspace_id: true, role: true },
+    select: { id: true, workspace_id: true, role: true, role_id: true, joined_at: true, role_ref: { select: { key: true } } },
   });
   if (!rows.length) return null;
-  const rank = (r: string) => (r === 'owner' ? 0 : r === 'admin' ? 1 : 2);
-  const chosen = [...rows].sort((a, b) => rank(a.role) - rank(b.role))[0];
+  const rank = (r: { role: string; role_ref: { key: string } | null }) => {
+    const k = r.role_ref?.key ?? r.role;
+    return k === 'owner' ? 0 : k === 'admin' ? 1 : 2;
+  };
+  const chosen = [...rows].sort((a, b) => rank(a) - rank(b))[0];
   if (chosen.workspace_id !== user.default_workspace_id) {
     await prisma.users.update({ where: { id: user.id }, data: { default_workspace_id: chosen.workspace_id } }).catch(() => undefined);
   }
@@ -83,7 +115,7 @@ export async function defaultMembership(user: { id: bigint; default_workspace_id
 }
 
 /** Backward-compatible alias. */
-export async function primaryMembership(userId: bigint): Promise<{ workspace_id: bigint; role: string } | null> {
+export async function primaryMembership(userId: bigint): Promise<{ workspace_id: bigint; role: string; role_id?: bigint | null } | null> {
   const user = await prisma.users.findUnique({ where: { id: userId }, select: { id: true, default_workspace_id: true } });
   if (!user) return null;
   return defaultMembership(user);
@@ -96,6 +128,8 @@ export async function primaryMembership(userId: bigint): Promise<{ workspace_id:
 export async function leaveWorkspace(userId: bigint, workspaceId: bigint) {
   await prisma.$transaction(async (tx) => {
     await tx.workspace_members.deleteMany({ where: { workspace_id: workspaceId, user_id: userId } });
+    // Keanggotaan proyek ikut dihapus: sisa baris proyek lama tidak boleh terbawa bila diundang lagi.
+    await tx.project_members.deleteMany({ where: { user_id: userId, project: { workspace_id: workspaceId } } });
     const user = await tx.users.findUniqueOrThrow({ where: { id: userId } });
     const next = await tx.workspace_members.findFirst({ where: { user_id: userId }, orderBy: { id: 'asc' } });
     if (!next) await createUserWorkspace(tx, userId, `Workspace ${user.name}`);
@@ -106,3 +140,11 @@ export async function leaveWorkspace(userId: bigint, workspaceId: bigint) {
 }
 
 export const memberTotal = (workspaceId: bigint) => prisma.workspace_members.count({ where: { workspace_id: workspaceId } });
+
+/** True bila pengguna adalah pemilik workspace (role owner), bukan sekadar admin. */
+export async function isWorkspaceOwner(userId: bigint, workspaceId: bigint): Promise<boolean> {
+  const membership = await membershipOf(prisma, workspaceId, userId);
+  if (!membership) return false;
+  const access = await resolveMemberAccess(membership);
+  return access.isOwner;
+}

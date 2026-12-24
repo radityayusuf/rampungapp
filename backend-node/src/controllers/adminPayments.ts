@@ -3,8 +3,8 @@ import ExcelJS from 'exceljs';
 import { Response } from 'express';
 import { prisma } from '../db';
 import { AuthRequest } from '../types';
-import { isSuperadminUser } from '../superadmin';
 import { isStr, parseId } from '../validation';
+import { clientIp, recordAudit } from '../services/audit';
 import {
   QRIS_MAX_BYTES, getPaymentSettings, isPaymentConfigured, parseSettingsInput, savePaymentSettings, sniffImage,
 } from '../services/paymentSettings';
@@ -16,7 +16,7 @@ import { DEFAULT_PLAN_CONFIG, getPlanConfig, parsePlanConfig, savePlanConfig } f
 
 const deny = (res: Response) => res.status(403).json({ message: 'Akses ditolak: hanya Administrator Sistem.' });
 const guard = (req: AuthRequest, res: Response): boolean => {
-  if (isSuperadminUser(req.user)) return true;
+  if (req.user?.is_superadmin === true) return true;
   deny(res);
   return false;
 };
@@ -44,6 +44,7 @@ export async function putSettings(req: AuthRequest, res: Response): Promise<void
     return;
   }
   await savePaymentSettings(parsed.value, req.user!.id);
+  await recordAudit({ actorId: req.user!.id, action: 'payment_settings.updated', targetType: 'payment_settings', ip: clientIp(req) });
   res.json({ ...parsed.value, configured: isPaymentConfigured(parsed.value) });
 }
 
@@ -214,6 +215,7 @@ export async function approve(req: AuthRequest, res: Response): Promise<void> {
   const note = isStr(req.body?.note) ? req.body.note.trim() : undefined;
   const r = await approvePayment(id, req.user!.id, note);
   if (!r.ok) return void res.status(r.code).json({ message: r.message });
+  await recordAudit({ workspaceId: r.pay.workspace_id, actorId: req.user!.id, action: 'payment.approved', targetType: 'payment', targetId: Number(id), meta: { orderId: r.pay.order_id }, ip: clientIp(req) });
   res.json({ ok: true, item: (await decorate([r.pay]))[0] });
 }
 
@@ -225,6 +227,7 @@ export async function reject(req: AuthRequest, res: Response): Promise<void> {
   if (note.length < 3) return void res.status(422).json({ message: 'Alasan penolakan wajib diisi agar pembeli tahu apa yang perlu diperbaiki.' });
   const r = await rejectPayment(id, req.user!.id, note);
   if (!r.ok) return void res.status(r.code).json({ message: r.message });
+  await recordAudit({ workspaceId: r.pay.workspace_id, actorId: req.user!.id, action: 'payment.rejected', targetType: 'payment', targetId: Number(id), meta: { orderId: r.pay.order_id, reason: note.slice(0, 300) }, ip: clientIp(req) });
   res.json({ ok: true, item: (await decorate([r.pay]))[0] });
 }
 

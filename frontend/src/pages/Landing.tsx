@@ -49,7 +49,7 @@ const scrollTo = (e: React.MouseEvent, id: string) => { e.preventDefault(); docu
 /* ───────────────── Latar gelombang Vanta (hero) ───────────────── */
 
 type VantaEffect = { destroy: () => void };
-type VantaApi = { WAVES?: (opts: Record<string, unknown>) => VantaEffect };
+type VantaApi = { FOG?: (opts: Record<string, unknown>) => VantaEffect };
 
 const loadScript = (src: string) =>
   new Promise<void>((resolve, reject) => {
@@ -62,7 +62,7 @@ const loadScript = (src: string) =>
     document.body.appendChild(s);
   });
 
-const VantaWaves: React.FC = () => {
+const VantaFog: React.FC = () => {
   const el = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -74,10 +74,10 @@ const VantaWaves: React.FC = () => {
       try {
         // Vanta butuh THREE dimuat lebih dulu.
         await loadScript('/js/three.min.js');
-        await loadScript('/js/vanta.waves.min.js');
+        await loadScript('/js/vanta.fog.min.js');
         const api = (window as unknown as { VANTA?: VantaApi }).VANTA;
-        if (cancelled || !api?.WAVES || !el.current) return;
-        effect = api.WAVES({
+        if (cancelled || !api?.FOG || !el.current) return;
+        effect = api.FOG({
           el: el.current,
           mouseControls: true,
           touchControls: true,
@@ -86,11 +86,12 @@ const VantaWaves: React.FC = () => {
           minWidth: 200,
           scale: 1,
           scaleMobile: 1,
-          color: 0x0b7a6b, // brand DEFAULT
-          shininess: 79,
-          waveHeight: 7,
-          waveSpeed: 2,
-          zoom: 1.75,
+          highlightColor: 0xffffff,
+          midtoneColor: 0xffffff,
+          lowlightColor: 0x0b7a6b, // brand
+          baseColor: 0xffffff,
+          blurFactor: 0.9,
+          speed: 0.9,
         });
       } catch (err) {
         console.warn(err);
@@ -267,7 +268,7 @@ export const Landing: React.FC = () => {
   return (
     <div className="bg-white text-arang">
       {/* ── Navigasi ── */}
-      <header className="sticky top-0 z-30 border-b border-line bg-white/90 backdrop-blur-md">
+      <header className="sticky top-0 z-30 shadow-inner border-line bg-white/90 backdrop-blur-md">
         <div className={`${wrap} flex h-[68px] items-center justify-between gap-4`}>
           <a href={href.landing} aria-label="Rampung"><Logo size={30} /></a>
           <nav aria-label="Navigasi utama" className="hidden items-center gap-8 text-[14px] font-medium md:flex">
@@ -282,26 +283,26 @@ export const Landing: React.FC = () => {
 
       {/* ── Hero ── */}
       <section className="relative flex min-h-[calc(100svh-68px)] flex-col justify-center bg-[#0E171C] text-white" style={{ color: '#fff' }}>
-        <VantaWaves />
+        <VantaFog />
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
           <div className="absolute -left-40 -top-40 h-[560px] w-[560px] rounded-full bg-[#0F9D8A] opacity-25 blur-[140px]" />
           <div className="absolute -right-24 top-24 h-[420px] w-[420px] rounded-full bg-[#F2B33D] opacity-[0.12] blur-[140px]" />
         </div>
         <div className={`${wrap} relative z-10 grid items-center gap-12 py-16 lg:grid-cols-[1fr_1.05fr] lg:gap-14`}>
           <div className="flex flex-col items-center gap-7 text-center lg:items-start lg:text-left" data-aos="fade-up">
-            <h1 className="m-0 max-w-[560px] text-[40px] font-extrabold leading-[1.05] tracking-[-0.035em] sm:text-[52px] lg:text-[60px]">
+            <h1 className="m-0 max-w-[560px] text-[40px] text-[#0B7A6B] font-extrabold leading-[1.05] tracking-[-0.035em] sm:text-[52px] lg:text-[60px]">
               Rencanakan, kerjakan,{' '}
               <span className="text-[#F2B33D]">rampung.</span>
             </h1>
-            <p className="m-0 max-w-[520px] text-[17px] leading-relaxed md:text-[18px] text-white" >
+            <p className="m-0 max-w-[520px] text-[17px] leading-relaxed md:text-[18px] text-[#0B7A6B]" >
               Rencanakan, kerjakan, dan rampung, manajemen projek klien, jam kerja, dan invoice. Untuk memudahakan pengelolaan proyek kalian dan 
 meningkatkan produktivitas tim.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 lg:justify-start">
               <a href={href.daftar} className="inline-flex h-12 items-center gap-2 rounded-xl bg-[#F2B33D] px-7 text-[15px] font-bold shadow-[0_14px_40px_-12px_rgba(242,179,61,.7)] transition hover:brightness-105" style={{ color: '#2A1D00' }}>Mulai gratis <ArrowRight size={17} /></a>
-              <a href="#fitur" onClick={(e) => scrollTo(e, '#fitur')} className="inline-flex h-12 items-center gap-2 rounded-xl bg-white px-7 text-[15px] font-semibold transition hover:bg-white/10" style={{ color: '#0B7A6B' }}>Lihat fitur</a>
+              <a href="#fitur" onClick={(e) => scrollTo(e, '#fitur')} className="inline-flex h-12 items-center gap-2 rounded-xl text-white px-7 text-[15px] font-semibold transition hover:bg-white/10" style={{ backgroundColor: '#0B7A6B' }}>Lihat fitur</a>
             </div>
-            <span className="text-[13px] text-white" >Gratis untuk tim sampai {limitText(free?.members ?? null)} orang · Tanpa kartu kredit · Harga dalam rupiah</span>
+            <span className="text-[13px] text-[#F2B33D]" >Gratis untuk tim sampai {limitText(free?.members ?? null)} orang · Tanpa kartu kredit · Harga dalam rupiah</span>
           </div>
           <div className="min-w-0" data-aos="fade-left" data-aos-delay="150">
             <div aria-hidden="true" className="overflow-hidden rounded-2xl border border-white/10 bg-white shadow-[0_40px_120px_-30px_rgba(15,157,138,.45),0_20px_60px_-20px_rgba(0,0,0,.6)]">

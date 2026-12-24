@@ -11,10 +11,12 @@ import { PAYMENT_TTL_HOURS, PROOF_MAX_BYTES, metaOf, presentPayment, statusOf } 
 import { LIMITS, MONTHS_CHARGED, PLAN_LABEL, PLAN_RUNTIME, PLAN_PRICE_MONTH, atLeast, isActiveProject, quote } from '../services/plans';
 import type { PaidPlan, Period } from '../services/plans';
 import { activeProjectCount, memberCount, planOf } from '../services/workspacePlan';
+import { ensurePlanModules } from '../services/workspaceModules';
 import { broadcastSync } from '../socket';
+import { hasPermission } from '../services/authz';
 
-const isOwner = (u: AuthRequest['user']) => !!u && (u.role === 'owner' || u.role === 'superadmin');
-const isAdmin = (u: AuthRequest['user']) => !!u && (u.role === 'owner' || u.role === 'admin' || u.role === 'superadmin');
+const canBilling = (u: AuthRequest['user']) => hasPermission(u, 'langganan.manage');
+const deny = (res: Response, message = 'Akses ditolak: Anda tidak memiliki izin mengelola langganan.') => res.status(403).json({ message });
 
 export const proofDir = path.join(__dirname, '../../uploads/proofs');
 fs.mkdirSync(proofDir, { recursive: true });
@@ -51,6 +53,7 @@ const removeProof = (stored: string | null) => {
 
 /** Ringkasan paket, harga, pemakaian, tujuan pembayaran, dan riwayat tagihan. */
 export async function getBilling(req: AuthRequest, res: Response): Promise<void> {
+  if (!canBilling(req.user)) return void deny(res, 'Akses ditolak: Anda tidak memiliki izin melihat langganan.');
   const wsId = req.user!.workspace_id!;
   const p = await planOf(wsId);
   const settings = await getPaymentSettings();
@@ -82,7 +85,7 @@ export async function getBilling(req: AuthRequest, res: Response): Promise<void>
     paymentsConfigured: isPaymentConfigured(settings),
     paymentInfo: publicPaymentInfo(settings),
     paymentTtlHours: PAYMENT_TTL_HOURS,
-    canPurchase: isOwner(req.user),
+    canPurchase: canBilling(req.user),
     pending: open,
     history,
   });
@@ -104,10 +107,7 @@ async function pickUniqueCode(base: number): Promise<number> {
 
 export async function checkout(req: AuthRequest, res: Response): Promise<void> {
   const user = req.user!;
-  if (!isOwner(user)) {
-    res.status(403).json({ message: 'Hanya pemilik workspace yang dapat membeli paket.' });
-    return;
-  }
+  if (!canBilling(user)) return void deny(res, 'Akses ditolak: Anda tidak memiliki izin membeli paket.');
   const plan = req.body?.plan;
   const period = req.body?.period;
   if (plan !== 'pro' && plan !== 'bisnis') {
@@ -165,6 +165,7 @@ async function ownPayment(req: AuthRequest) {
 }
 
 export async function paymentStatus(req: AuthRequest, res: Response): Promise<void> {
+  if (!canBilling(req.user)) return void deny(res);
   const pay = await ownPayment(req);
   if (!pay) {
     res.status(404).json({ message: 'Pembayaran tidak ditemukan.' });
@@ -177,10 +178,9 @@ export async function paymentStatus(req: AuthRequest, res: Response): Promise<vo
 export async function submitProof(req: AuthRequest, res: Response): Promise<void> {
   const file = req.file;
   const cleanup = () => file && fs.rmSync(file.path, { force: true });
-  if (!isOwner(req.user)) {
+  if (!canBilling(req.user)) {
     cleanup();
-    res.status(403).json({ message: 'Hanya pemilik workspace yang dapat mengunggah bukti pembayaran.' });
-    return;
+    return void deny(res, 'Akses ditolak: Anda tidak memiliki izin mengunggah bukti pembayaran.');
   }
   const pay = await ownPayment(req);
   if (!pay) {
@@ -246,6 +246,7 @@ export async function submitProof(req: AuthRequest, res: Response): Promise<void
 }
 
 export async function getOwnProof(req: AuthRequest, res: Response): Promise<void> {
+  if (!canBilling(req.user)) return void deny(res);
   const pay = await ownPayment(req);
   const proof = pay ? await prisma.payment_proofs.findUnique({ where: { order_id: pay.id } }) : null;
   const stored = proof?.file_path ?? pay?.proof_file;
@@ -258,10 +259,7 @@ export async function getOwnProof(req: AuthRequest, res: Response): Promise<void
 
 /** Batalkan tagihan yang belum diverifikasi (mis. salah memilih paket). */
 export async function cancelPayment(req: AuthRequest, res: Response): Promise<void> {
-  if (!isOwner(req.user)) {
-    res.status(403).json({ message: 'Hanya pemilik workspace yang dapat membatalkan tagihan.' });
-    return;
-  }
+  if (!canBilling(req.user)) return void deny(res, 'Akses ditolak: Anda tidak memiliki izin membatalkan tagihan.');
   const pay = await ownPayment(req);
   if (!pay) {
     res.status(404).json({ message: 'Pembayaran tidak ditemukan.' });
@@ -278,10 +276,7 @@ export async function cancelPayment(req: AuthRequest, res: Response): Promise<vo
 /** Uji coba Pro 14 hari, sekali per workspace. */
 export async function startTrial(req: AuthRequest, res: Response): Promise<void> {
   const user = req.user!;
-  if (!isAdmin(user)) {
-    res.status(403).json({ message: 'Hanya pemilik atau admin yang dapat memulai uji coba.' });
-    return;
-  }
+  if (!canBilling(user)) return void deny(res, 'Akses ditolak: Anda tidak memiliki izin memulai uji coba.');
   const wsId = user.workspace_id!;
   const p = await planOf(wsId);
   if (PLAN_RUNTIME.trialDays <= 0) {
@@ -300,6 +295,7 @@ export async function startTrial(req: AuthRequest, res: Response): Promise<void>
   const plan = await prisma.plans.findUnique({ where: { code: 'pro' }, select: { id: true } });
   if (!plan) { res.status(503).json({ message: 'Katalog paket belum siap.' }); return; }
   const ws = await prisma.workspaces.update({ where: { id: wsId }, data: { plan_id: plan.id, plan_until: until, trial_used_at: new Date(), rev: { increment: 1 } } });
+  await ensurePlanModules(prisma, wsId, 'pro');
   broadcastSync(Number(wsId), { rev: Number(ws.rev), senderId: Number(user.id), applied: 0 });
   res.json({ plan: 'pro', planUntil: until.toISOString(), trial: true });
 }

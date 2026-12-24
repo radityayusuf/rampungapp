@@ -2,9 +2,11 @@ import { NextFunction, RequestHandler, Response, Router } from 'express';
 import { AuthRequest } from '../types';
 import { prisma } from '../db';
 import { authMiddleware } from '../middleware/auth';
+import { requirePerm } from '../middleware/requirePerm';
 import * as authCtrl from '../controllers/auth';
 import * as syncCtrl from '../controllers/sync';
 import * as teamCtrl from '../controllers/team';
+import * as rolesCtrl from '../controllers/roles';
 import * as portalCtrl from '../controllers/portal';
 import * as uploadsCtrl from '../controllers/uploads';
 import * as avatarCtrl from '../controllers/avatar';
@@ -95,6 +97,16 @@ apiRouter.get('/members', wrap(teamCtrl.members));
 apiRouter.patch('/members/:id', wrap(teamCtrl.updateMember));
 apiRouter.delete('/members/:id', wrap(teamCtrl.removeMember));
 
+// Peran & izin workspace
+apiRouter.get('/roles/catalog', wrap(rolesCtrl.catalog));
+apiRouter.get('/roles', wrap(rolesCtrl.list));
+apiRouter.post('/roles', wrap(rolesCtrl.create));
+apiRouter.patch('/roles/:id', wrap(rolesCtrl.update));
+apiRouter.post('/roles/:id/duplicate', wrap(rolesCtrl.duplicate));
+apiRouter.post('/roles/:id/reset', wrap(rolesCtrl.reset));
+apiRouter.delete('/roles/:id', wrap(rolesCtrl.remove));
+apiRouter.get('/audit', wrap(rolesCtrl.listAudit));
+
 // Undangan
 apiRouter.get('/invites', wrap(teamCtrl.invites));
 apiRouter.post('/invites', wrap(teamCtrl.invite));
@@ -157,7 +169,7 @@ apiRouter.get('/invoices/:id/reminders', wrap(invoiceRemindersCtrl.list));
 apiRouter.post('/invoices/:id/reminders', userLimiter(20), wrap(invoiceRemindersCtrl.send));
 
 // Unggah Berkas
-apiRouter.post('/upload', uploadsCtrl.uploadMiddleware.single('file'), wrap(uploadsCtrl.uploadFile));
+apiRouter.post('/upload', requirePerm('proyek.manage'), uploadsCtrl.uploadMiddleware.single('file'), wrap(uploadsCtrl.uploadFile));
 
 // Integrasi
 apiRouter.get('/integrations/status', wrap(integrationsCtrl.getStatus));
@@ -181,6 +193,9 @@ apiRouter.get('/system/workspaces', wrap(systemCtrl.getSystemWorkspaces));
 apiRouter.get('/system/users', wrap(systemCtrl.getSystemUsers));
 apiRouter.delete('/system/users/:id', wrap(systemCtrl.deleteSystemUser));
 apiRouter.patch('/system/users/:id/role', wrap(systemCtrl.updateSystemUserRole));
+apiRouter.get('/system/admins', wrap(systemCtrl.listPlatformAdmins));
+apiRouter.post('/system/admins', wrap(systemCtrl.grantPlatformAdminCtrl));
+apiRouter.delete('/system/admins/:userId', wrap(systemCtrl.revokePlatformAdminCtrl));
 apiRouter.patch('/system/workspaces/:id/plan', wrap(systemCtrl.setWorkspacePlan));
 apiRouter.post('/system/demo-cleanup', userLimiter(10), wrap(systemCtrl.demoCleanup));
 apiRouter.get('/system/plans', wrap(adminPayCtrl.getPlans));

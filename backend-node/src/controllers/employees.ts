@@ -2,9 +2,10 @@ import { Response } from 'express';
 import { prisma } from '../db';
 import { AuthRequest } from '../types';
 import { isStr, parseId } from '../validation';
+import { hasPermission } from '../services/authz';
 
-const isAdmin = (u: AuthRequest['user']) => !!u && (u.role === 'owner' || u.role === 'admin' || u.role === 'superadmin');
-const deny = (res: Response) => res.status(403).json({ message: 'Hanya pemilik atau admin yang boleh mengelola karyawan.' });
+const deny = (res: Response) => res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin mengelola karyawan.' });
+const denyRead = (res: Response) => res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin melihat data SDM.' });
 
 const text = (v: unknown, max: number): string | null => (isStr(v) ? v.trim().slice(0, max) || null : null);
 const date10 = (v: unknown): string | null => (isStr(v) && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
@@ -28,12 +29,13 @@ const shape = (r: any) => ({
 export async function list(req: AuthRequest, res: Response): Promise<void> {
   const wsId = req.user?.workspace_id;
   if (!wsId) { res.status(400).json({ message: 'Workspace tidak ditemukan.' }); return; }
+  if (!hasPermission(req.user, 'sdm.view')) return void denyRead(res);
   const rows = await prisma.employees.findMany({ where: { workspace_id: wsId }, orderBy: { name: 'asc' } });
   res.json({ employees: rows.map(shape) });
 }
 
 export async function create(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'sdm.manage')) return void deny(res);
   const wsId = req.user!.workspace_id!;
   const name = text(req.body?.name, 150);
   if (!name) { res.status(422).json({ message: 'Nama karyawan wajib diisi (maksimal 150 karakter).' }); return; }
@@ -63,7 +65,7 @@ export async function create(req: AuthRequest, res: Response): Promise<void> {
 }
 
 export async function update(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'sdm.manage')) return void deny(res);
   const wsId = req.user!.workspace_id!;
   const id = parseId(req.params.id);
   if (!id) { res.status(404).json({ message: 'Karyawan tidak ditemukan.' }); return; }
@@ -94,7 +96,7 @@ export async function update(req: AuthRequest, res: Response): Promise<void> {
 }
 
 export async function remove(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'sdm.manage')) return void deny(res);
   const wsId = req.user!.workspace_id!;
   const id = parseId(req.params.id);
   if (!id) { res.status(404).json({ message: 'Karyawan tidak ditemukan.' }); return; }
@@ -112,7 +114,7 @@ export async function remove(req: AuthRequest, res: Response): Promise<void> {
 
 /** Buat baris karyawan untuk setiap anggota workspace yang belum punya. */
 export async function importMembers(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'sdm.manage')) return void deny(res);
   const wsId = req.user!.workspace_id!;
   const [members, existing] = await Promise.all([
     prisma.workspace_members.findMany({ where: { workspace_id: wsId }, select: { user_id: true, user: { select: { name: true } } } }),

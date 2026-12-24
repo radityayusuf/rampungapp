@@ -8,7 +8,7 @@ import { Field, Pill } from './ui';
 import { fmtDateLong } from '../lib/format';
 
 /** Kelola endpoint webhook milik workspace + lihat riwayat pengiriman uji. */
-export const WebhookEndpoints: React.FC<{ server: boolean; canManage: boolean }> = ({ server, canManage }) => {
+export const WebhookEndpoints: React.FC<{ server: boolean; canManage: boolean; canSend?: boolean }> = ({ server, canManage, canSend = canManage }) => {
   const { notify } = useApp();
   const [rows, setRows] = useState<ApiWebhook[]>([]);
   const [url, setUrl] = useState('');
@@ -61,7 +61,7 @@ export const WebhookEndpoints: React.FC<{ server: boolean; canManage: boolean }>
         </div>
       </div>
 
-      {!server ? <span className="text-sm text-arang-muted">Tersedia setelah masuk dengan akun.</span> : !canManage ? <span className="text-sm text-arang-muted">Hanya pemilik atau admin yang dapat mengelola webhook.</span> : (
+      {!server ? <span className="text-sm text-arang-muted">Tersedia setelah masuk dengan akun.</span> : !canManage ? <span className="text-sm text-arang-muted">Peran Anda tidak memiliki izin mengelola webhook.</span> : (
         <form onSubmit={add} className="flex flex-wrap items-end gap-3">
           <div className="min-w-[260px] flex-1"><Field label="URL webhook" htmlFor="whk-url"><input id="whk-url" required type="url" className="input input-sm h-11 font-mono text-xs" placeholder="https://contoh.com/rampung/webhook" value={url} onChange={(e) => setUrl(e.target.value)} /></Field></div>
           <div className="min-w-[180px] flex-1"><Field label="Secret (opsional)" htmlFor="whk-secret"><input id="whk-secret" className="input input-sm h-11 font-mono text-xs" placeholder="rahasia" value={secret} onChange={(e) => setSecret(e.target.value)} /></Field></div>
@@ -78,7 +78,7 @@ export const WebhookEndpoints: React.FC<{ server: boolean; canManage: boolean }>
                 <Pill bg={w.isActive ? '#E3F3F0' : '#ECEEEA'} fg={w.isActive ? '#0B5F54' : '#3D4750'} className="font-bold">{w.isActive ? 'Aktif' : 'Nonaktif'}</Pill>
                 {canManage && <span className="flex gap-1">
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleHistory(w.id)}>{openId === w.id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}Riwayat</button>
-                  <button type="button" className="btn btn-outline btn-sm" onClick={() => test(w.id)}><Send size={14} />Uji</button>
+                  {canSend && <button type="button" className="btn btn-outline btn-sm" onClick={() => test(w.id)}><Send size={14} />Uji</button>}
                   <button type="button" aria-label="Aktif/nonaktifkan webhook" className="btn btn-ghost btn-sm" onClick={() => api.updateWebhook(w.id, { isActive: !w.isActive }).then(load).catch(fail)}>{w.isActive ? 'Nonaktifkan' : 'Aktifkan'}</button>
                   <button type="button" aria-label="Hapus webhook" className="btn-icon hover:text-danger" onClick={() => confirmDialog('Hapus webhook ini? Riwayat pengirimannya ikut terhapus.').then(async (ok) => { if (!ok) return; try { await api.deleteWebhook(w.id); notify('Webhook dihapus'); load(); } catch(e) { fail(e); } })}><Trash2 size={14} /></button>
                 </span>}

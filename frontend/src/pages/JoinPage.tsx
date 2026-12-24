@@ -6,12 +6,12 @@ import { api } from '../lib/api';
 import { errMsg } from '../lib/format';
 import { Logo } from '../components/ui';
 
-const ROLE: Record<string, string> = { admin: 'Admin', member: 'Anggota' };
+const ROLE: Record<string, string> = { admin: 'Pengelola', member: 'Anggota' };
 
 /** Undangan dibuka oleh akun yang sudah masuk: terima untuk bergabung tanpa kehilangan workspace lain. */
 export const JoinPage: React.FC<{ token: string }> = ({ token }) => {
   const { account, workspaces, acceptInvite, switchWorkspace, logout } = useApp();
-  const [inv, setInv] = useState<{ email: string; role: string; workspace_name: string } | null>(null);
+  const [inv, setInv] = useState<{ email: string; role: string; role_name?: string; workspace_name: string; project_name?: string | null; project_role_name?: string | null } | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -56,7 +56,10 @@ export const JoinPage: React.FC<{ token: string }> = ({ token }) => {
               <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-soft text-brand"><Users size={22} /></span>
               <div className="flex flex-col gap-2">
                 <h1 className="m-0 text-[24px] font-extrabold leading-tight tracking-[-0.02em]">Gabung ke {inv.workspace_name}</h1>
-                <p className="m-0 text-[15px] text-arang-body">Anda diundang sebagai <strong>{ROLE[inv.role] ?? inv.role}</strong>.</p>
+                <p className="m-0 text-[15px] text-arang-body">Anda diundang sebagai <strong>{inv.role_name ?? ROLE[inv.role] ?? inv.role}</strong>.</p>
+                {inv.project_name && (
+                  <p className="m-0 text-[14px] text-arang-muted">Proyek: <strong>{inv.project_name}</strong>{inv.project_role_name ? ` · ${inv.project_role_name}` : ''}</p>
+                )}
               </div>
               {mine ? (
                 <>
