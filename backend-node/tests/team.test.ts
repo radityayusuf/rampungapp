@@ -135,6 +135,8 @@ describe('undangan', () => {
       changes: [
         { c: 'projects', id: 'p1', data: { id: 'p1', name: 'Proyek Satu' } },
         { c: 'projects', id: 'p2', data: { id: 'p2', name: 'Proyek Dua' } },
+        { c: 'tasks', id: 't1', data: { id: 't1', title: 'Rahasia Satu', projectId: 'p1' } },
+        { c: 'tasks', id: 't2', data: { id: 't2', title: 'Terbuka Dua', projectId: 'p2' } },
       ],
     }).expect(200);
     await post('/api/invites', owner.token, { email: 'x@test.id', role: 'member', projectId: 'tidak-ada', projectRole: 'viewer' }).expect(422);
@@ -158,6 +160,15 @@ describe('undangan', () => {
     const row = await prisma.project_members.findUnique({ where: { project_id_user_id: { project_id: p2.id, user_id: BigInt(guest.id) } } });
     expect(row?.role).toBe('viewer');
     expect(await prisma.project_members.count({ where: { project_id: p1.id, user_id: BigInt(guest.id) } })).toBe(0);
+
+    // Diundang ke satu proyek: hanya proyek itu yang terlihat, proyek lain tidak ikut terbaca.
+    const seen = (await request(app).get('/api/sync').set(auth(guest.token)).expect(200)).body.collections;
+    expect(seen.projects.map((p: any) => p.id)).toEqual(['p2']);
+    expect(seen.tasks.map((t: any) => t.id)).toEqual(['t2']);
+    expect(JSON.stringify(seen)).not.toContain('Rahasia Satu');
+    await request(app).post('/api/sync').set(auth(guest.token)).send({
+      changes: [{ c: 'tasks', id: 't3', data: { id: 't3', title: 'Curang', projectId: 'p1' } }],
+    }).expect(403);
   });
 
   it('bergabung: email harus cocok dan undangan sekali pakai', async () => {

@@ -7,6 +7,7 @@ import { loadPlanConfig } from './services/planConfig';
 import { ensureDefaults } from './services/catalog';
 import { startDueReminders } from './services/dueReminders';
 import { repairPaidWorkspaceModules } from './services/workspaceModules';
+import { backfillProjectScopes } from './services/projectAccess';
 
 const port = parseInt(process.env.PORT || '8000', 10);
 const app = createApp();
@@ -24,6 +25,7 @@ startDueReminders();
 ensureDefaults()
   .then(() => loadPlanConfig())
   .then(() => repairPaidWorkspaceModules())
+  .then(() => backfillProjectScopes())
   .catch((e) => console.error('Gagal menyiapkan katalog paket/modul, memakai bawaan:', e))
   .finally(() => server.listen(port, () => {
   console.log(`🚀 Rampung Node.js Backend berjalan di http://localhost:${port}`);

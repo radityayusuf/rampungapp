@@ -58,7 +58,7 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
 
     // Workspace dipilih per permintaan (tiap tab bisa membuka workspace berbeda); tanpa header = workspace bawaan.
     const header = req.headers['x-workspace-id'];
-    let membership: { workspace_id: bigint; role: string; role_id: bigint | null } | null;
+    let membership: { workspace_id: bigint; role: string; role_id: bigint | null; project_scoped: boolean } | null;
     if (header !== undefined) {
       const wsId = parseId(Array.isArray(header) ? header[0] : header);
       membership = wsId === null ? null : await membershipOf(prisma, wsId, user.id);
@@ -108,6 +108,7 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
       role_id: access.roleId,
       role_name: access.name,
       permissions: access.permissions,
+      project_scoped: membership.project_scoped === true,
       workspace,
     };
     req.tokenHash = hash;

@@ -32,7 +32,7 @@ async function projectOf(req: AuthRequest) {
     ? await prisma.projects.findFirst({ where: { id, workspace_id: wsId }, ...include })
     : await prisma.projects.findFirst({ where: { rid: raw.slice(0, 100), workspace_id: wsId }, ...include });
   if (!project) return null;
-  if (hasPermission(req.user, 'proyek.scope_assigned') && req.user?.role !== 'owner' && project.owner_id !== req.user?.id) {
+  if ((hasPermission(req.user, 'proyek.scope_assigned') || req.user?.project_scoped === true) && req.user?.role !== 'owner' && project.owner_id !== req.user?.id) {
     const pm = await prisma.project_members.findUnique({
       where: { project_id_user_id: { project_id: project.id, user_id: req.user!.id } },
       select: { id: true },

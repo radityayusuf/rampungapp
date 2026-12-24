@@ -77,12 +77,14 @@ export function projectActionDenied(access: ProjectAccess, need: 'work' | 'manag
   return null;
 }
 
-/** Apakah proyek terlihat oleh pengguna (memperhitungkan `proyek.scope_assigned` dan bypass pemilik). */
+/** Apakah proyek terlihat oleh pengguna (scope_assigned / undangan proyek, bypass pemilik). */
 export function projectVisibleTo(
   access: ProjectAccess,
-  user: { permissions?: string[] },
+  user: { permissions?: string[]; role?: string; project_scoped?: boolean },
 ): boolean {
-  if (!hasPermission(user, 'proyek.scope_assigned')) return true;
+  if (user.role === 'owner') return true;
+  const scoped = hasPermission(user, 'proyek.scope_assigned') || user.project_scoped === true;
+  if (!scoped) return true;
   if (!access.exists) return false;
   return access.role !== null;
 }
@@ -108,6 +110,27 @@ export async function applyInviteProject(
     create: { project_id: project.id, user_id: userId, role },
     update: { role },
   });
+  // Undangan yang menyebut proyek membatasi anggota ke proyek yang ditugaskan (bukan seluruh workspace).
+  await db.workspace_members.updateMany({
+    where: { workspace_id: invite.workspace_id, user_id: userId },
+    data: { project_scoped: true },
+  });
+}
+
+/**
+ * Backfill penanda scope untuk data lama: anggota yang menerima undangan dengan proyek
+ * dan bukan pemilik workspace ditandai `project_scoped`. Idempoten.
+ */
+export async function backfillProjectScopes(): Promise<number> {
+  return prisma.$executeRawUnsafe(
+    `UPDATE workspace_members wm
+       JOIN users u ON u.id = wm.user_id
+       JOIN workspace_invitations i ON i.workspace_id = wm.workspace_id AND LOWER(i.email) = LOWER(u.email)
+       JOIN workspaces w ON w.id = wm.workspace_id
+        SET wm.project_scoped = 1
+      WHERE i.accepted_at IS NOT NULL AND i.project_id IS NOT NULL
+        AND wm.project_scoped = 0 AND w.owner_id <> wm.user_id`,
+  );
 }
 
 /**

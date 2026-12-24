@@ -22,6 +22,8 @@ export interface AuthenticatedUser {
   role_name?: string;
   /** Daftar kode izin efektif pada workspace aktif. */
   permissions: string[];
+  /** true = keanggotaan berasal dari undangan proyek; hanya melihat proyek yang ditugaskan. */
+  project_scoped?: boolean;
   workspace?: { id: bigint; name: string; rev: bigint } | null;
   [key: string]: unknown;
 }

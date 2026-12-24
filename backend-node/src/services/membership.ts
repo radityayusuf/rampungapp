@@ -100,7 +100,7 @@ export async function defaultMembership(user: { id: bigint; default_workspace_id
   const rows = await prisma.workspace_members.findMany({
     where: { user_id: user.id },
     orderBy: [{ id: 'asc' }],
-    select: { id: true, workspace_id: true, role: true, role_id: true, joined_at: true, role_ref: { select: { key: true } } },
+    select: { id: true, workspace_id: true, role: true, role_id: true, project_scoped: true, joined_at: true, role_ref: { select: { key: true } } },
   });
   if (!rows.length) return null;
   const rank = (r: { role: string; role_ref: { key: string } | null }) => {

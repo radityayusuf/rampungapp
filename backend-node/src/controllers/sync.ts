@@ -178,7 +178,7 @@ function applyVisibility(wsId: bigint, user: AuthRequest['user'], out: Record<st
     });
 
     // Batas lingkup proyek: hanya proyek tempat pengguna menjadi anggota proyek (pemilik/pembuat selalu boleh).
-    if (can('proyek.scope_assigned')) {
+    if ((can('proyek.scope_assigned') || user!.project_scoped === true) && user!.role !== 'owner') {
       const allowed = new Set<string>(
         (out.projects ?? [])
           .filter((p) => p.myRole !== null)
