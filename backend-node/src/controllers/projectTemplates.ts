@@ -2,9 +2,10 @@ import { Response } from 'express';
 import { prisma } from '../db';
 import { AuthRequest } from '../types';
 import { isStr, parseId } from '../validation';
+import { hasPermission } from '../services/authz';
 
-const isAdmin = (u: AuthRequest['user']) => !!u && (u.role === 'owner' || u.role === 'admin' || u.role === 'superadmin');
-const deny = (res: Response) => res.status(403).json({ message: 'Hanya pemilik atau admin yang boleh mengelola template proyek.' });
+const deny = (res: Response) => res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin mengelola template proyek.' });
+const denyRead = (res: Response) => res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin melihat template proyek.' });
 
 const MAX_TASKS = 100;
 const PRIORITIES = new Set(['low', 'medium', 'high', 'urgent']);
@@ -61,12 +62,13 @@ const shape = (r: any) => ({
 export async function list(req: AuthRequest, res: Response): Promise<void> {
   const wsId = req.user?.workspace_id;
   if (!wsId) { res.status(400).json({ message: 'Workspace tidak ditemukan.' }); return; }
+  if (!hasPermission(req.user, 'template.view')) return void denyRead(res);
   const rows = await prisma.project_templates.findMany({ where: { workspace_id: wsId }, orderBy: { name: 'asc' } });
   res.json({ templates: rows.map(shape) });
 }
 
 export async function create(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'template.manage')) return void deny(res);
   const wsId = req.user!.workspace_id!;
   const name = isStr(req.body?.name) ? req.body.name.trim().slice(0, 150) : '';
   if (!name) { res.status(422).json({ message: 'Nama template wajib diisi (maksimal 150 karakter).' }); return; }
@@ -80,7 +82,7 @@ export async function create(req: AuthRequest, res: Response): Promise<void> {
 }
 
 export async function update(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'template.manage')) return void deny(res);
   const wsId = req.user!.workspace_id!;
   const id = parseId(req.params.id);
   if (!id) { res.status(404).json({ message: 'Template tidak ditemukan.' }); return; }
@@ -103,7 +105,7 @@ export async function update(req: AuthRequest, res: Response): Promise<void> {
 }
 
 export async function remove(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'template.manage')) return void deny(res);
   const wsId = req.user!.workspace_id!;
   const id = parseId(req.params.id);
   if (!id) { res.status(404).json({ message: 'Template tidak ditemukan.' }); return; }

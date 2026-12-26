@@ -57,6 +57,7 @@ describe('randomToken', () => {
 
 const task = (o: Partial<Task>): Task => ({
   id: 't', projectId: 'p', title: 'Tugas', description: '', status: 'todo', priority: 'medium', assigneeId: 'u', watcherIds: [], label: 'Desain',
+  type: 'task', epicId: '', sprintId: '', componentId: '', fixVersionId: '',
   startDate: '2026-11-01', dueDate: '2026-11-10', loggedSeconds: 0, subtasks: [], dependencies: [], attachments: [], createdBy: 'u', createdAt: '', updatedAt: '', ...o,
 });
 const project = { id: 'p', name: 'Proyek', shortName: 'Proyek', startDate: '2026-11-01', dueDate: '2026-11-11' } as Project;

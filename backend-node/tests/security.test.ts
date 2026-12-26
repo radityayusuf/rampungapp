@@ -7,7 +7,7 @@ const { findUnique } = vi.hoisted(() => ({ findUnique: vi.fn() }));
 vi.mock('../src/db', () => ({ prisma: { users: { findUnique }, $queryRaw: vi.fn() } }));
 
 import { verifyGoogleCredential } from '../src/google';
-import { isSuperadminUser } from '../src/superadmin';
+import { isBootstrapEmail, superadminEmails } from '../src/superadmin';
 import { apiRouter } from '../src/routes/api';
 
 const CLIENT_ID = 'abc123.apps.googleusercontent.com';
@@ -62,24 +62,19 @@ describe('verifyGoogleCredential', () => {
   });
 });
 
-describe('isSuperadminUser', () => {
-  const user = (o: Partial<{ role: string; email: string; email_verified_at: Date | null }>) => ({ role: 'owner', email: 'a@b.com', email_verified_at: null, ...o });
-
-  it('role superadmin di database', () => {
-    expect(isSuperadminUser(user({ role: 'superadmin' }))).toBe(true);
-  });
-
-  it('email lama yang dulu tertulis di kode tidak lagi otomatis superadmin', () => {
-    expect(isSuperadminUser(user({ email: 'admin@rampung.biz', email_verified_at: new Date() }))).toBe(false);
-    expect(isSuperadminUser(user({ email: 'pemilik.lama@example.com', email_verified_at: new Date() }))).toBe(false);
-  });
-
-  it('daftar SUPERADMIN_EMAILS hanya berlaku untuk email yang sudah terverifikasi', () => {
+describe('bootstrap superadmin lewat SUPERADMIN_EMAILS', () => {
+  it('daftar hanya berlaku untuk email yang sudah terverifikasi', () => {
     process.env.SUPERADMIN_EMAILS = 'Boss@Example.com, lain@example.com';
-    expect(isSuperadminUser(user({ email: 'boss@example.com', email_verified_at: new Date() }))).toBe(true);
-    expect(isSuperadminUser(user({ email: 'boss@example.com', email_verified_at: null }))).toBe(false); // daftar lewat sandi
-    expect(isSuperadminUser(user({ email: 'orang@example.com', email_verified_at: new Date() }))).toBe(false);
-    expect(isSuperadminUser(null)).toBe(false);
+    expect(isBootstrapEmail('boss@example.com', new Date())).toBe(true);
+    expect(isBootstrapEmail('boss@example.com', null)).toBe(false); // daftar lewat sandi
+    expect(isBootstrapEmail('orang@example.com', new Date())).toBe(false);
+    expect(superadminEmails()).toEqual(['boss@example.com', 'lain@example.com']);
+  });
+
+  it('email lama yang dulu tertulis di kode tidak otomatis menjadi admin', () => {
+    delete process.env.SUPERADMIN_EMAILS;
+    expect(isBootstrapEmail('admin@rampung.biz', new Date())).toBe(false);
+    expect(isBootstrapEmail('pemilik.lama@example.com', new Date())).toBe(false);
   });
 });
 

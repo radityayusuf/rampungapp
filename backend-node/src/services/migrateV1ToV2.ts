@@ -3,6 +3,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { prisma } from '../db';
 import { ensureDefaults } from './catalog';
+import { PERMISSION_CODES, ensureWorkspaceRoles } from './authz';
 import { applyChange, slugify } from '../store/translate';
 import { PaymentSettings, savePaymentSettings } from './paymentSettings';
 import { parsePlanConfig, savePlanConfig } from './planConfig';
@@ -300,6 +301,13 @@ export async function migrateV1ToV2(opts: MigrateOptions = {}): Promise<MigrateR
         updated_at: toDate(u.updated_at, new Date())!,
       },
     });
+    if (isSuperadmin) {
+      await prisma.platform_admins.upsert({
+        where: { user_id: id },
+        create: { user_id: id, note: 'migrasi v1' },
+        update: {},
+      });
+    }
     validUserIds.add(id);
     v1UserWorkspaceHint.set(id, {
       wsId: u.default_workspace_id ? BigInt(u.default_workspace_id) : u.workspace_id ? BigInt(u.workspace_id) : null,
@@ -329,6 +337,7 @@ export async function migrateV1ToV2(opts: MigrateOptions = {}): Promise<MigrateR
   const validWsIds = new Set<bigint>();
   const wsNameMap = new Map<bigint, string>();
   const wsPlanMap = new Map<bigint, bigint>();
+  const wsRoles = new Map<bigint, Map<string, bigint>>();
   const usedSlugs = new Set<string>();
 
   for (const ws of v1Workspaces) {
@@ -379,6 +388,7 @@ export async function migrateV1ToV2(opts: MigrateOptions = {}): Promise<MigrateR
     validWsIds.add(id);
     wsNameMap.set(id, name);
     wsPlanMap.set(id, planId);
+    wsRoles.set(id, await ensureWorkspaceRoles(prisma, id));
   }
 
   // 8. Migrasi Workspace Memberships & default_workspace_id pengguna.
@@ -391,11 +401,17 @@ export async function migrateV1ToV2(opts: MigrateOptions = {}): Promise<MigrateR
     if (memberKeySet.has(key)) return;
     const r = rawRole.toLowerCase();
     const role: 'owner' | 'admin' | 'member' = r === 'owner' ? 'owner' : r === 'admin' || r === 'superadmin' ? 'admin' : 'member';
+    let roles = wsRoles.get(wsId);
+    if (!roles) {
+      roles = await ensureWorkspaceRoles(prisma, wsId);
+      wsRoles.set(wsId, roles);
+    }
     await prisma.workspace_members.create({
       data: {
         workspace_id: wsId,
         user_id: userId,
         role,
+        role_id: roles.get(role) ?? null,
         joined_at: joinedAt ?? new Date(),
       },
     });
@@ -674,6 +690,7 @@ export async function migrateV1ToV2(opts: MigrateOptions = {}): Promise<MigrateR
       is_superadmin: true,
       workspace_id: wsId,
       role: 'owner',
+      permissions: [...PERMISSION_CODES],
       workspace: { id: wsId, name: wsNameMap.get(wsId) ?? `Workspace ${wsId}`, rev: 0n },
     };
   };

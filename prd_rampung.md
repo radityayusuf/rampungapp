@@ -36,7 +36,7 @@ Tim kecil dan menengah di Indonesia umumnya menggunakan beberapa alat terpisah u
 - Informasi tersebar dan tidak sinkron.
 - Progres proyek sulit dipantau tanpa laporan manual.
 - Hubungan antara tugas, waktu kerja, klien, dan tagihan tidak terlihat.
-- Tidak ada kontrol akses yang jelas antara pemilik, admin, anggota, dan klien.
+- Tidak ada kontrol akses yang jelas antara Pemilik, Pengelola, Anggota, dan klien.
 
 ### 2.2 Masalah yang Diatasi
 
@@ -81,27 +81,59 @@ Tim kecil dan menengah di Indonesia umumnya menggunakan beberapa alat terpisah u
 
 | Peran | Deskripsi | Hak Utama |
 |---|---|---|
-| Pemilik (Owner) | Pembuat workspace dan penanggung jawab paket | Kelola anggota, paket, modul, keuangan, dan semua data workspace |
-| Admin | Pengelola operasional workspace | Mirip pemilik, kecuali tindakan sensitif tertentu (hapus workspace, ubah pemilik) |
-| Anggota (Member) | Pelaksana tugas | Membuat/mengerjakan tugas, mengomentari, melihat proyek yang ditugaskan |
+| Pemilik | Pembuat workspace dan penanggung jawab paket (kunci API tetap `owner`) | Kelola anggota, paket, modul, keuangan, dan semua data workspace |
+| Pengelola | Pengelola operasional workspace (kunci API tetap `admin`) | Mirip Pemilik, kecuali tindakan sensitif tertentu (hapus workspace, ubah pemilik) |
+| Anggota | Pelaksana tugas | Membuat/mengerjakan tugas, mengomentari, melihat proyek yang ditugaskan |
+| Keuangan | Pengelola CRM & keuangan | Akses modul CRM dan Keuangan sesuai izin |
 | Klien (Portal) | Pihak eksternal penerima layanan | Baca-saja terhadap data yang dibagikan melalui tautan portal |
 | Superadmin | Pengelola seluruh platform | Kelola paket, harga, pembayaran, pengguna, workspace, dan status sistem |
 
-> **Catatan:** Peran ditegakkan di server, bukan hanya di tampilan.
+> **Catatan:** Peran ditegakkan di server, bukan hanya di tampilan. Istilah di UI memakai **Pemilik** dan **Pengelola**; kunci API/internal tetap `owner` dan `admin` agar kompatibel.
 
 ### 4.1 Matriks Akses per Peran
 
-| Kemampuan | Owner | Admin | Member | Klien Portal | Superadmin |
-|---|:---:|:---:|:---:|:---:|:---:|
-| Kelola anggota workspace | ✓ | ✓ | — | — | ✓ |
-| Ubah paket & modul | ✓ | — | — | — | ✓ |
-| Buat/ubah proyek | ✓ | ✓ | Sesuai penugasan | — | ✓ |
-| Buat/ubah tugas | ✓ | ✓ | ✓ | — | ✓ |
-| Komentar & @mention | ✓ | ✓ | ✓ | — | ✓ |
-| Time Tracking | ✓ | ✓ | ✓ (jika modul aktif) | — | ✓ |
-| CRM & Keuangan | ✓ | ✓ | — | — | ✓ |
-| Verifikasi pembayaran | — | — | — | — | ✓ |
-| Hapus workspace | ✓ | — | — | — | ✓ |
+Matriks di bawah menggambarkan **peran bawaan**. Sejak RBAC granular (bab 4.2), Pemilik dapat mengubah izin peran bawaan (kecuali peran Pemilik yang terkunci) dan membuat peran kustom per workspace. Di dalam proyek, peran tingkat proyek (bab 4.3) dapat membatasi lebih lanjut.
+
+| Kemampuan | Pemilik | Pengelola | Anggota | Keuangan | Klien Portal | Superadmin |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| Kelola anggota workspace | ✓ | ✓ | — | — | — | ✓ |
+| Ubah paket & modul | ✓ | — | — | — | — | ✓ |
+| Buat/ubah proyek | ✓ | ✓ | Sesuai penugasan | — | — | ✓ |
+| Buat/ubah tugas | ✓ | ✓ | ✓ | — | — | ✓ |
+| Komentar & @mention | ✓ | ✓ | ✓ | — | — | ✓ |
+| Time Tracking | ✓ | ✓ | ✓ (jika modul aktif) | — | — | ✓ |
+| CRM & Keuangan | ✓ | ✓ | — | ✓ | — | ✓ |
+| Verifikasi pembayaran | — | — | — | — | — | ✓ |
+| Hapus workspace | ✓ | — | — | — | — | ✓ |
+
+### 4.2 RBAC Granular per Workspace
+
+- **Akun** tetap satu tabel `users` untuk semua orang (termasuk admin & superadmin).
+- **Peran workspace** disimpan di `roles` + `role_permissions` (katalog 40 izin di `permissions`), dan anggota menunjuk perannya lewat `workspace_members.role_id`.
+- Setiap workspace memiliki peran bawaan: **Pemilik** (semua izin, terkunci), **Pengelola** (operasional penuh kecuali kelola peran, modul, langganan, dan ubah peran anggota), **Anggota** (proyek & tugas, waktu, cuti; tanpa CRM/Keuangan/Anggota), **Keuangan** (CRM + keuangan), dan **Klien** (hanya lihat proyek yang ditugaskan). Kunci internal kelima peran tetap `owner`/`admin`/`member`/`finance`/`viewer`.
+- Pemilik dapat **membuat peran kustom**, mengatur per halaman **Tidak akses / Lihat / Kelola** plus aksi lanjutan (mis. hapus tugas siapa pun, lihat jam semua anggota, setujui cuti, tandai invoice lunas), serta mengembalikan peran bawaan ke pengaturan awal.
+- Halaman bermodul hanya dapat dibuka jika izinnya dimiliki **dan** modul aktif di paket/workspace.
+- Perubahan peran/izin langsung berlaku di permintaan berikutnya (server selalu memeriksa izin terkini, bukan klaim klien) dan menaikkan `rev` workspace.
+- Izin `proyek.scope_assigned` bersifat opsional (default nonaktif): bila diaktifkan pada sebuah peran, pengguna hanya melihat proyek tempat ia menjadi anggota proyek (atau pemilik/pembuat proyek). Izin ini tetap menjadi plafon dan dapat digabung dengan peran tingkat proyek.
+- Semua tindakan sensitif (ubah peran/izin, undang/keluarkan anggota, ubah paket, aktifkan modul, verifikasi pembayaran, grant/revoke superadmin) dicatat di `audit_events` (server-side) dan dapat dibaca dengan izin `audit.view`.
+- **Superadmin platform** tidak lagi disimpan di kolom `users`; kewenangannya berupa grant di tabel `platform_admins`. Superadmin bukan peran workspace dan tidak otomatis bisa membaca data workspace pelanggan lewat `/sync`.
+
+### 4.3 Peran Tingkat Proyek (`project_members.role`)
+
+Izin workspace tetap menjadi **plafon**; peran proyek hanya membatasi lebih lanjut di dalam proyek tertentu.
+
+| Peran proyek | Label UI | Hak utama |
+|---|---|---|
+| `manager` | Manajer | Mengelola pengaturan proyek, menghapus proyek, dan mengatur anggota proyek (sesuai izin workspace) |
+| `member` | Anggota | Membuat/mengubah/memindahkan tugas, komentar, aktivitas, dan catatan waktu — tidak dapat mengubah pengaturan/menghapus proyek atau mengatur anggota |
+| `viewer` | Penonton | Hanya baca; semua operasi tulis pada proyek/tugas/komentar/aktivitas/waktu ditolak server |
+
+- **Pemilik workspace dan pembuat proyek** (`projects.owner_id`) selalu berperan Manajer, termasuk bila kepemilikan proyek lama diisi lewat backfill.
+- **Bukan anggota proyek** (tidak ada baris `project_members`) tidak dibatasi peran proyek dan tetap mengikuti izin workspace seperti sebelumnya. Akses baca proyek tetap mengikuti `proyek.scope_assigned`/keanggotaan.
+- Mengatur anggota proyek (tambah/keluarkan/ubah peran) memerlukan peran proyek Manajer **dan** izin workspace `proyek.manage_members`; perubahan minimal harus menyisakan satu Manajer dan peran harus salah satu dari `manager`/`member`/`viewer`.
+- Payload `/api/sync` proyek memuat `ownerId`, `members: [{ userId, role }]`, `myRole` (peran pengguna saat ini), dan `memberIds` (kompatibilitas lama; hanya dikirim bila pengguna memiliki `proyek.manage` atau `proyek.manage_members`). Sinkronisasi `memberIds` saja mempertahankan peran lama dan memberi anggota baru peran default `member`.
+- Tugas yang dipindahkan ke proyek lain diperiksa terhadap peran proyek asal **dan** tujuan (mis. Penonton di tujuan ditolak).
+- Proyek lama di-backfill secara idempoten: `owner_id` diisi dari anggota proyek pertama, lalu pembuat tugas pertama, lalu pemilik workspace; pemilik dipastikan memiliki baris Manajer. Peran sistem `admin` yang sudah ada diganti namanya menjadi **Pengelola**.
 
 ---
 
@@ -118,14 +150,14 @@ Tim kecil dan menengah di Indonesia umumnya menggunakan beberapa alat terpisah u
 | FR-05 | Undangan tim | Undang anggota via email dengan peran tertentu | Token undangan dapat dibuka dan diterima; email aktif bila SMTP dikonfigurasi |
 | FR-06 | Manajemen anggota | Ubah peran dan keluarkan anggota | Peran divalidasi server; anggota yang dikeluarkan kehilangan akses |
 | FR-07 | Token API pribadi | Buat, lihat, dan hapus token API | Token hanya dapat dikelola oleh pemiliknya |
-| FR-08 | Proyek | Buat, ubah, arsipkan, dan hapus proyek | Proyek memiliki status aktif, anggota, tenggat, dan ringkasan |
-| FR-09 | Tampilan proyek | Kanban, List, Kalender, Timeline, Tabel, Docs | Pengguna dapat berpindah tampilan tanpa kehilangan data |
-| FR-10 | Tugas | Buat, ubah, pindahkan status, tetapkan penanggung jawab | Status, tenggat, prioritas, label, dan deskripsi tersimpan |
+| FR-08 | Proyek | Buat, ubah, arsipkan, dan hapus proyek | Proyek memiliki status aktif, anggota beserta peran proyek (Manajer/Anggota/Penonton), tenggat, dan ringkasan; pembuat selalu Manajer |
+| FR-09 | Tampilan proyek | Kanban, List, Backlog (bila Sprint aktif), Kalender, Timeline, Tabel, Docs | Pengguna dapat berpindah tampilan tanpa kehilangan data; filter terakhir diingat per proyek; filter tersimpan dapat membuka mode papan atau daftar |
+| FR-10 | Tugas | Buat, ubah, pindahkan status, tetapkan penanggung jawab | Status, tenggat, prioritas, label, jenis tiket (Tugas/Cerita/Bug/Epic), Epic induk, Sprint, poin cerita, komponen, versi perbaikan, dan deskripsi tersimpan |
 | FR-11 | Subtask | Pecah tugas menjadi subtask | Progres subtask dihitung otomatis |
 | FR-12 | Komentar & @mention | Diskusi pada tugas dan sebutan anggota | Anggota yang disebut mendapat notifikasi |
 | FR-13 | Dependensi tugas | Tandai tugas bergantung pada tugas lain | Ketergantungan tersimpan dan ditampilkan |
 | FR-14 | Template proyek | Buat proyek dari template yang sudah ada | Template menghasilkan struktur proyek baru |
-| FR-15 | Otomasi jika–maka | Aturan otomatis berdasarkan pemicu dan kondisi | Aturan hanya dijalankan oleh pemilik/admin |
+| FR-15 | Otomasi jika–maka | Aturan otomatis berdasarkan pemicu, kondisi opsional (proyek/prioritas/jenis tiket), dan aksi | Pemicu: tugas dibuat, status/prioritas/penanggung jawab berubah, jatuh tempo dekat, komentar ditambahkan, sprint selesai. Aksi: beri tahu penanggung jawab/WhatsApp/klien, atur prioritas tinggi/prioritas tertentu, atur status. Aturan hanya dijalankan oleh pemilik/admin |
 | FR-16 | Burndown & ringkasan | Grafik dan ringkasan proyek | Dihitung server dari data nyata |
 | FR-17 | Ekspor | Ekspor CSV dan kalender .ics | Berkas terunduh dengan data sesuai filter |
 | FR-18 | Lampiran | Unggah berkas pada tugas/proyek | Jenis dan ukuran berkas divalidasi |
@@ -134,6 +166,12 @@ Tim kecil dan menengah di Indonesia umumnya menggunakan beberapa alat terpisah u
 | FR-21 | Command palette | Pencarian cepat lintas halaman | Pengguna dapat menavigasi melalui pintasan |
 | FR-22 | Sinkronisasi | Sinkron data antar perangkat/anggota | Perubahan tampil di perangkat lain (rev atomik, polling 8 detik, WebSocket) |
 | FR-23 | Portal klien | Tampilan baca-saja untuk klien | Diakses via token; klien tidak dapat mengubah data |
+| FR-24 | Epic & jenis tiket | Jenis tiket Tugas/Cerita/Bug/Epic dan hierarki Epic multi-level (opsional per proyek) | Epic harus bertipe Epic, berada di proyek yang sama, tanpa siklus; Epic dapat memiliki Epic anak/cucu; filter Epic menyertakan turunannya; nonaktif per proyek tetap valid tanpa Epic |
+| FR-25 | Backlog & Sprint | Sprint (nama, tujuan, tanggal, status) dan Backlog = tugas tanpa sprint | Hanya satu sprint aktif per proyek; menyelesaikan sprint mengembalikan tugas belum rampung ke Backlog dan menyimpan riwayat tugas rampung |
+| FR-26 | Filter tersimpan & aksi massal | Simpan/muat filter (pribadi/dibagikan) dengan mode papan/daftar dan swimlane opsional, serta ubah/hapus banyak tugas sekaligus | Filter pribadi hanya untuk pembuat & Manajer; aksi massal menghormati peran proyek dan batas WIP |
+| FR-27 | Swimlane & batas WIP | Kelompokkan papan per penanggung jawab/prioritas/Epic/label dan batasi jumlah tugas per status | Batas WIP diperiksa server saat memindahkan atau mengubah tugas; klien menolak lebih awal untuk UX |
+| FR-28 | Riwayat terstruktur | Catatan aktivitas menyimpan bidang, nilai lama, dan nilai baru | Riwayat perubahan status/prioritas/penanggung jawab/Epic/Sprint/komponen/versi/poin cerita dll. tampil sebagai "dari → menjadi" |
+| FR-29 | Poin cerita, komponen & rilis | Poin cerita per tugas; komponen proyek (dengan penanggung jawab) dan versi/rilis (status belum rilis/rilis/arsip) | Komponen dan versi dikelola Manajer di pengaturan proyek; tautan tugas dibersihkan saat komponen/versi dihapus; tidak mengubah alur status tetap Ide/Dikerjakan/Review/Rampung |
 
 ### 5.2 Modul Bisnis (Aktif Melalui Toko Modul)
 
@@ -154,7 +192,7 @@ Tim kecil dan menengah di Indonesia umumnya menggunakan beberapa alat terpisah u
 | SDM | Data karyawan | Pengelolaan data SDM dasar |
 | SDM | Cuti | Pengajuan cuti dengan jenis, tanggal mulai/selesai, dan alasan |
 
-> **Aturan modul:** Modul tidak dinyalakan otomatis setelah naik paket. Pemilik harus mengaktifkannya melalui Toko Modul.
+> **Aturan modul:** Setelah naik paket, modul bisnis otomatis dipasang sesuai paket (Pro: 1 modul bisnis; Bisnis/Enterprise: semua modul bisnis). Workspace yang sudah berbayar tetapi belum punya baris modul juga diperbaiki saat server mulai. Modul tetap dapat dimatikan lewat Toko Modul.
 
 ### 5.3 Integrasi Eksternal
 
@@ -310,6 +348,7 @@ Halaman Integrasi menampilkan status nyata dari pemeriksaan server. Pemeriksaan 
 | Burndown | Grafik penurunan jumlah tugas yang tersisa terhadap waktu |
 | Portal klien | Tautan publik baca-saja untuk klien |
 | Superadmin | Pengelola platform, terpisah dari pengelola workspace |
+| Manajer / Anggota / Penonton | Peran tingkat proyek (`project_members.role`): kelola proyek & anggota / kerjakan tugas / hanya baca |
 
 ---
 
@@ -338,12 +377,26 @@ Bab ini merangkum struktur tabel MySQL yang diturunkan dari fitur pada Bab 5. Se
 
 ### 13.1 Domain Identitas & Workspace
 
+#### 13.1.1 RBAC & Platform Admin
+
 | Tabel | Kolom Kunci | Relasi |
 |---|---|---|
-| users | id, name, email (unique), password_hash (nullable jika login Google), google_id, email_verified_at, is_superadmin | 1–N ke workspace_members, personal_access_tokens, notifications |
+| permissions | code (PK, mis. `keuangan.manage`), page, category (view/manage/extra), label, description, position | 1–N ke role_permissions |
+| roles | id, workspace_id → workspaces.id, key, name, description, is_owner, is_system, position | N–1 ke workspaces; 1–N ke role_permissions, workspace_members, workspace_invitations |
+| role_permissions | role_id → roles.id, code → permissions.code (PK komposit) | Pivot N–N roles ↔ permissions |
+| platform_admins | id, user_id (unik) → users.id, granted_by → users.id, granted_at, revoked_at, note | N–1 ke users; sumber kewenangan superadmin (menggantikan `users.is_superadmin`) |
+| audit_events | id, workspace_id (nullable), actor_id → users.id, action, target_type, target_id, meta_json, ip, created_at | Jejak audit server-side (bukan koleksi `/sync`) |
+
+`workspace_members.role_id → roles.id` dan `workspace_invitations.role_id → roles.id`; kolom enum `role` lama tinggal untuk masa transisi/backfill.
+
+#### 13.1.2 Identitas & Workspace
+
+| Tabel | Kolom Kunci | Relasi |
+|---|---|---|
+| users | id, name, email (unique), password_hash (nullable jika login Google), google_id, email_verified_at, is_superadmin (transisi; sumber kebenaran: platform_admins) | 1–N ke workspace_members, personal_access_tokens, notifications |
 | workspaces | id, name, slug, owner_id → users.id, plan_id → plans.id, plan_expires_at, trial_used_at, rev (atomic), storage_used_bytes | N–1 ke users (owner), N–1 ke plans; 1–N ke hampir semua tabel ber-workspace_id |
-| workspace_members | id, workspace_id → workspaces.id, user_id → users.id, role (owner/admin/member), joined_at | Pivot N–N antara users ↔ workspaces; unique (workspace_id, user_id) |
-| workspace_invitations | id, workspace_id, email, role, token (unique), invited_by → users.id, expires_at, accepted_at | N–1 ke workspaces, users |
+| workspace_members | id, workspace_id → workspaces.id, user_id → users.id, role_id → roles.id, role (enum lama, transisi), joined_at | Pivot N–N antara users ↔ workspaces; unique (workspace_id, user_id) |
+| workspace_invitations | id, workspace_id, email, role (enum lama), role_id → roles.id, token (unique), invited_by → users.id, expires_at, accepted_at | N–1 ke workspaces, users, roles |
 | personal_access_tokens | id, user_id → users.id, name, token_hash, last_used_at, expires_at | N–1 ke users |
 | password_reset_tokens | email (PK), token_hash, created_at, expires_at, used_at | Logis 1–1 ke users.email (tanpa FK keras) |
 
@@ -351,18 +404,22 @@ Bab ini merangkum struktur tabel MySQL yang diturunkan dari fitur pada Bab 5. Se
 
 | Tabel | Kolom Kunci | Relasi |
 |---|---|---|
-| projects | id, workspace_id, name, description, status (active/archived), owner_id → users.id, start_date, due_date, template_id → project_templates.id (nullable) | N–1 ke workspaces, users; 1–N ke tasks, project_members, docs, project_views |
-| project_members | id, project_id, user_id, role | Pivot N–N projects ↔ users |
-| project_views | id, project_id, type (kanban/list/calendar/timeline/table/docs), config_json, position | N–1 ke projects |
+| projects | id, workspace_id, name, description, status (active/archived), owner_id → users.id (pembuat; selalu Manajer), start_date, due_date, template_id → project_templates.id (nullable), enable_epics, enable_sprints, board_swimlane, wip_limits_json | N–1 ke workspaces, users; 1–N ke tasks, project_members, docs, project_views, sprints, saved_filters, project_components, project_versions |
+| project_members | id, project_id, user_id, role (ENUM `manager`/`member`/`viewer`, default `member`) | Pivot N–N projects ↔ users; unik (project_id, user_id) |
+| project_views | id, project_id, type (kanban/list/backlog/calendar/timeline/table/docs), config_json, position | N–1 ke projects; config_json menyimpan filter terakhir termasuk savedFilterId |
 | project_templates | id, workspace_id, name, structure_json, created_by | N–1 ke workspaces; 1–N ke projects |
-| tasks | id, workspace_id, project_id, parent_task_id (self-FK, nullable untuk subtask), title, description, status, priority, assignee_id → users.id, due_date, position, completed_at | N–1 ke projects, users; self-reference untuk subtask; 1–N ke task_comments, task_attachments, time_entries, task_dependencies |
+| sprints | id, workspace_id, project_id, name, goal, start_date, end_date, status (planned/active/completed), created_by | N–1 ke projects; 1–N ke tasks (sprint_id) |
+| saved_filters | id, workspace_id, project_id, name, query_json, is_shared, view_type (board/list), swimlane (nullable), created_by | N–1 ke projects; filter pribadi hanya pembuat & Manajer |
+| project_components | id, workspace_id, project_id, name, description, lead_id → users.id | N–1 ke projects, users; 1–N ke tasks (component_id); soft delete |
+| project_versions | id, workspace_id, project_id, name, description, status (unreleased/released/archived), start_date, release_date | N–1 ke projects; 1–N ke tasks (fix_version_id); soft delete |
+| tasks | id, workspace_id, project_id, parent_task_id (self-FK, nullable untuk subtask), title, description, status, priority, assignee_id → users.id, due_date, position, completed_at, type (task/story/bug/epic), epic_id (self-FK Epic induk multi-level), sprint_id → sprints.id (nullable = Backlog), story_points DECIMAL(6,2), component_id → project_components.id, fix_version_id → project_versions.id | N–1 ke projects, users, sprints, project_components, project_versions; self-reference untuk subtask dan Epic; 1–N ke task_comments, task_attachments, time_entries, task_dependencies |
 | task_labels | id, workspace_id, name, color | 1–N ke task_label_pivot |
 | task_label_pivot | task_id, label_id | Pivot N–N tasks ↔ task_labels |
 | task_dependencies | id, task_id, depends_on_task_id | Self-FK ke tasks (N–N) |
 | task_comments | id, task_id, user_id, body, created_at | N–1 ke tasks, users; 1–N ke comment_mentions |
 | comment_mentions | id, comment_id, mentioned_user_id | N–1 ke task_comments, users |
 | task_attachments | id, workspace_id, task_id (nullable), project_id (nullable), uploaded_by, file_name, mime, size_bytes, storage_path | N–1 ke tasks/projects, users |
-| automation_rules | id, workspace_id, project_id, trigger_type, condition_json, action_json, is_active, created_by | N–1 ke workspaces, projects, users |
+| automation_rules | id, workspace_id, project_id, name, trigger_type, condition_json, action_json, is_active, run_count, created_by | N–1 ke workspaces, projects, users; action_json `{action, value, actionValue?}`, condition_json `{projectId?, priority?, type?}` |
 
 ### 13.3 Domain Notifikasi & Sinkronisasi
 

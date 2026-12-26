@@ -33,8 +33,9 @@ const Meter: React.FC<{ label: string; used: number; max: number | null; fmt?: (
  * Semua angka (harga, anggota, batas, pemakaian) dari server; paket berubah hanya setelah administrator memverifikasi.
  */
 export const Pricing: React.FC = () => {
-  const { modal, setModal, mode, canManage, notify, refreshNow, account, me } = useApp();
-  const isSuper = account?.is_superadmin === true || me.role === 'superadmin';
+  const { modal, setModal, mode, can, notify, refreshNow, account } = useApp();
+  const isSuper = account?.is_superadmin === true;
+  const canTrial = can('langganan.manage');
   const catalog = usePlanCatalog();
   const saving = yearlySaving(catalog);
 
@@ -178,7 +179,7 @@ export const Pricing: React.FC = () => {
               <Meter dark label="Proyek aktif" used={info.usage.activeProjects} max={info.limits.activeProjects} />
               <Meter dark label="Penyimpanan" used={info.usage.storageBytes} max={info.limits.storageBytes} fmt={fmtBytes} />
             </div>
-            {info.trialAvailable && canManage && (
+            {info.trialAvailable && canTrial && (
               <button type="button" className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border-0 bg-white px-4 text-[13.5px] font-bold shadow-[0_12px_28px_-14px_rgba(0,0,0,.45)] transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60" style={{ color: '#0B7A6B' }} disabled={!!busy} onClick={trial}><Sparkles size={15} />{busy === 'trial' ? 'Memproses…' : `Coba Pro ${info.trialDays} hari`}</button>
             )}
           </section>

@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, CheckCircle2, Equal, Info, MessageCircle, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bookmark, Bug, Check, CheckCircle2, Equal, Info, Layers, MessageCircle, X } from 'lucide-react';
 import { useApp } from '../store/AppContext';
-import type { Priority, TaskStatus } from '../types';
+import type { IssueType, Priority, TaskStatus } from '../types';
+import { ISSUE_TYPE } from '../lib/meta';
 import { PRIORITY, STATUS, labelColors } from '../lib/meta';
 import { API_BASE } from '../lib/api';
 
@@ -39,17 +40,29 @@ export const PriorityText: React.FC<{ priority: Priority }> = ({ priority }) => 
   <span className="text-xs font-semibold" style={{ color: PRIORITY[priority].fg }}>{PRIORITY[priority].label}</span>
 );
 
-/** Ikon jenis tiket ala Jira: kotak tosca bercentang (tugas). */
-export const IssueTypeIcon: React.FC<{ size?: number; milestone?: boolean }> = ({ size = 16, milestone }) => (
-  <span
-    title={milestone ? 'Milestone' : 'Tugas'}
-    aria-label={milestone ? 'Milestone' : 'Tugas'}
-    className="inline-flex shrink-0 items-center justify-center rounded"
-    style={{ width: size, height: size, background: milestone ? '#F2B33D' : '#0F9D8A' }}
-  >
-    <Check size={size - 5} color={milestone ? '#3D2A00' : '#fff'} strokeWidth={3.5} />
-  </span>
-);
+/** Ikon jenis tiket ala Jira: tugas (tosca), cerita (biru), bug (merah), epic (ungu); milestone tetap kuning. */
+export const IssueTypeIcon: React.FC<{ size?: number; milestone?: boolean; type?: IssueType }> = ({ size = 16, milestone, type = 'task' }) => {
+  if (milestone) {
+    return (
+      <span title="Milestone" aria-label="Milestone" className="inline-flex shrink-0 items-center justify-center rounded" style={{ width: size, height: size, background: '#F2B33D' }}>
+        <Check size={size - 5} color="#3D2A00" strokeWidth={3.5} />
+      </span>
+    );
+  }
+  const t = ISSUE_TYPE[type] ?? ISSUE_TYPE.task;
+  const bg = type === 'task' ? '#0F9D8A' : type === 'story' ? '#1D5FA8' : type === 'bug' ? '#C2362B' : '#6B46C1';
+  return (
+    <span title={t.label} aria-label={t.label} className="inline-flex shrink-0 items-center justify-center rounded" style={{ width: size, height: size, background: bg }}>
+      {type === 'story'
+        ? <Bookmark size={size - 5} color="#fff" strokeWidth={3} />
+        : type === 'bug'
+          ? <Bug size={size - 4} color="#fff" strokeWidth={2.8} />
+          : type === 'epic'
+            ? <Layers size={size - 5} color="#fff" strokeWidth={2.8} />
+            : <Check size={size - 5} color="#fff" strokeWidth={3.5} />}
+    </span>
+  );
+};
 
 /** Ikon prioritas ala Jira: panah merah (tinggi), sama dengan kuning (sedang), panah biru (rendah). */
 export const PriorityIcon: React.FC<{ priority: Priority; size?: number }> = ({ priority, size = 15 }) => {

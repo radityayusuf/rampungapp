@@ -115,13 +115,31 @@ export function saveBlob(blob: Blob, filename: string, open = false) {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-export type Role = 'owner' | 'admin' | 'member' | 'superadmin' | 'client';
-export interface ApiUser { id: number; name: string; email: string; role: Role; workspace_id: number; workspace_name: string; is_superadmin?: boolean }
-export interface ApiWorkspace { id: number; name: string; role: Role; plan: 'gratis' | 'pro' | 'bisnis' | 'enterprise'; members: number; current: boolean; isDefault: boolean }
+export type Role = string;
+export interface ApiUser { id: number; name: string; email: string; role: Role; role_name?: string; permissions?: string[]; workspace_id: number; workspace_name: string; is_superadmin?: boolean }
+export interface ApiWorkspace { id: number; name: string; role: Role; role_name?: string; plan: 'gratis' | 'pro' | 'bisnis' | 'enterprise'; members: number; current: boolean; isDefault: boolean }
 export interface Change { c: string; id: string; data: unknown | null }
-export interface PullResult { empty: boolean; rev: number; role?: Role; collections: Record<string, unknown[]> }
-export interface ApiMember { id: number; name: string; email: string; role: Role }
-export interface ApiInvite { id: number; email: string; role: Role; token: string; created_at: string }
+export interface PullResult { empty: boolean; rev: number; role?: Role; roleName?: string; permissions?: string[]; collections: Record<string, unknown[]> }
+export interface ApiMember { id: number; name: string; email: string; role: Role; role_name?: string; role_id?: number | null; is_owner?: boolean }
+export interface ApiInvite { id: number; email: string; role: Role; role_name?: string; role_id?: number | null; project_id?: string | null; project_name?: string | null; project_role?: string | null; project_role_name?: string | null; token: string; created_at: string }
+export interface ApiPermission { code: string; page: string; pageLabel: string; category: 'view' | 'manage' | 'extra'; label: string; description: string }
+export interface ApiRole {
+  id: number; key: string; name: string; description: string; is_owner: boolean; is_system: boolean;
+  position: number; permissions: string[]; member_count: number;
+}
+export interface ApiRoleCatalog {
+  pages: { key: string; label: string }[];
+  permissions: ApiPermission[];
+  defaults: { key: string; name: string; description: string; is_owner: boolean; permissions: string[] }[];
+}
+export interface ApiAuditEvent {
+  id: number; actor_id: number | null; actor_name: string; action: string; target_type: string | null;
+  target_id: string | null; meta: Record<string, unknown> | null; ip: string | null; created_at: string | null;
+}
+export interface ApiPlatformAdmin {
+  user_id: number; name: string; email: string; active: boolean; granted_at: string;
+  granted_by: { id: number; name: string; email: string } | null; revoked_at: string | null; note: string;
+}
 export interface ApiEmployee { id: string; userId: string | null; name: string; position: string; department: string; joinDate: string; status: 'active' | 'inactive'; createdAt: string }
 export interface ApiBudget { id: string; projectId: string | null; amount: number; periodStart: string; periodEnd: string; createdAt: string | null }
 export interface ApiTemplateTask { title: string; label: string; priority: string; startDay: number; endDay: number; subtasks: string[]; milestone: boolean }
@@ -283,13 +301,23 @@ export const api = {
   leaveWorkspace: (id: number) => call<{ ok: boolean; defaultWorkspaceId: number | null }>(`/workspaces/${id}/leave`, { method: 'POST' }),
 
   members: () => call<{ members: ApiMember[] }>('/members'),
-  setRole: (id: number, role: 'admin' | 'member') => call<{ ok: boolean }>(`/members/${id}`, { method: 'PATCH', body: { role } }),
+  setRole: (id: number, role: string) => call<{ ok: boolean; role: string; role_name?: string }>(`/members/${id}`, { method: 'PATCH', body: { role } }),
   removeMember: (id: number) => call<{ ok: boolean }>(`/members/${id}`, { method: 'DELETE' }),
   invites: () => call<{ invites: ApiInvite[] }>('/invites'),
-  invite: (email: string, role: 'admin' | 'member') => call<{ token: string; email: string; role: Role; emailed: boolean }>('/invites', { method: 'POST', body: { email, role } }),
+  invite: (email: string, role: string, projectId?: string, projectRole?: string) => call<{ token: string; email: string; role: Role; role_name?: string; project_id?: string | null; project_name?: string | null; project_role?: string | null; project_role_name?: string | null; emailed: boolean }>('/invites', { method: 'POST', body: { email, role, ...(projectId ? { projectId, projectRole } : {}) } }),
   revokeInvite: (id: number) => call<{ ok: boolean }>(`/invites/${id}`, { method: 'DELETE' }),
-  inviteInfo: (token: string) => call<{ email: string; role: Role; workspace_name: string; has_account: boolean }>(`/invites/${encodeURIComponent(token)}`, { auth: false }),
+  inviteInfo: (token: string) => call<{ email: string; role: Role; role_name?: string; workspace_name: string; has_account: boolean; project_id?: string | null; project_name?: string | null; project_role?: string | null; project_role_name?: string | null }>(`/invites/${encodeURIComponent(token)}`, { auth: false }),
   acceptInvite: (token: string) => call<{ workspace_id: number; user: ApiUser }>('/invites/accept', { method: 'POST', body: { token } }),
+
+  // Peran & izin workspace
+  roleCatalog: () => call<ApiRoleCatalog>('/roles/catalog'),
+  roles: () => call<{ roles: ApiRole[] }>('/roles'),
+  createRole: (body: { name: string; description?: string; permissions?: string[]; duplicateFrom?: number }) => call<{ role: ApiRole }>('/roles', { method: 'POST', body }),
+  updateRole: (id: number, body: { name?: string; description?: string | null; permissions?: string[] }) => call<{ role: ApiRole }>(`/roles/${id}`, { method: 'PATCH', body }),
+  duplicateRole: (id: number) => call<{ role: ApiRole }>(`/roles/${id}/duplicate`, { method: 'POST', body: {} }),
+  resetRole: (id: number) => call<{ role: ApiRole }>(`/roles/${id}/reset`, { method: 'POST', body: {} }),
+  deleteRole: (id: number, reassignTo?: number) => call<{ ok: boolean; movedMembers: number }>(`/roles/${id}`, { method: 'DELETE', body: { reassignTo } }),
+  auditEvents: (beforeId?: number) => call<{ events: ApiAuditEvent[] }>(`/audit${beforeId ? `?beforeId=${beforeId}` : ''}`),
 
   employees: () => call<{ employees: ApiEmployee[] }>('/employees'),
   createEmployee: (body: { name: string; userId?: string | null; position?: string; department?: string; joinDate?: string; status?: 'active' | 'inactive' }) => call<{ employee: ApiEmployee }>('/employees', { method: 'POST', body }),
@@ -404,6 +432,9 @@ export const api = {
   getSystemUsers: () => call<{ users: SystemUser[] }>('/system/users'),
   deleteSystemUser: (id: number) => call<{ message: string }>(`/system/users/${id}`, { method: 'DELETE' }),
   updateSystemUserRole: (id: number, role: string) => call<{ message: string; role: string }>(`/system/users/${id}/role`, { method: 'PATCH', body: { role } }),
+  getSystemAdmins: () => call<{ admins: ApiPlatformAdmin[] }>('/system/admins'),
+  grantSystemAdmin: (body: { userId?: number; email?: string; note?: string }) => call<{ ok: boolean; admin: { user_id: number; name: string; email: string } }>('/system/admins', { method: 'POST', body }),
+  revokeSystemAdmin: (userId: number) => call<{ ok: boolean }>(`/system/admins/${userId}`, { method: 'DELETE' }),
 };
 
 export interface SystemStats {
@@ -438,8 +469,10 @@ export interface SystemUser {
   name: string;
   email: string;
   role: string;
+  roleName?: string;
   workspaceId: number;
   workspaceName: string;
+  is_superadmin?: boolean;
   createdAt: string;
 }
 

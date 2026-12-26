@@ -3,12 +3,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db';
 import { DEFAULT_PLAN_CONFIG, getPlanConfig, loadPlanConfig, resetPlanConfig } from '../src/services/planConfig';
 import { LIMITS, PLAN_PRICE_MONTH } from '../src/services/plans';
-import { app, auth, push, resetDb, setPlan, signUp } from './helpers';
+import { app, auth, push, resetDb, setPlan, setRole, signUp } from './helpers';
 
 
 async function superadmin() {
   const s = await signUp('Super');
-  await prisma.users.update({ where: { id: BigInt(s.id) }, data: { is_superadmin: true } });
+  await setRole(s.id, 'superadmin');
   return s;
 }
 const cfg = (over: Record<string, unknown> = {}) => ({ ...structuredClone(DEFAULT_PLAN_CONFIG), ...over });

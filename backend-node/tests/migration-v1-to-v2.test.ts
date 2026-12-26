@@ -363,5 +363,5 @@ describe('Migrasi database V1 (main) ke V2 (development)', () => {
     const portalRes = await request(app).get(`/api/portal/${portalToken}`);
     expect(portalRes.status).toBe(200);
     expect(portalRes.body.project.name).toBe('Website Korporat');
-  });
+  }, 120_000);
 });

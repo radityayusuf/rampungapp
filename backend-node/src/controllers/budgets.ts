@@ -2,9 +2,10 @@ import { Response } from 'express';
 import { prisma } from '../db';
 import { AuthRequest } from '../types';
 import { isStr, parseId } from '../validation';
+import { hasPermission } from '../services/authz';
 
-const isAdmin = (u: AuthRequest['user']) => !!u && (u.role === 'owner' || u.role === 'admin' || u.role === 'superadmin');
-const deny = (res: Response) => res.status(403).json({ message: 'Hanya pemilik atau admin yang boleh mengelola anggaran.' });
+const deny = (res: Response) => res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin mengelola anggaran.' });
+const denyRead = (res: Response) => res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin melihat anggaran.' });
 
 const date10 = (v: unknown): string | null => (isStr(v) && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
 /** Batasi ke rentang DECIMAL(15,2) agar tidak overflow. */
@@ -26,12 +27,13 @@ const shape = (r: any) => ({
 export async function list(req: AuthRequest, res: Response): Promise<void> {
   const wsId = req.user?.workspace_id;
   if (!wsId) { res.status(400).json({ message: 'Workspace tidak ditemukan.' }); return; }
+  if (!hasPermission(req.user, 'keuangan.view')) return void denyRead(res);
   const rows = await prisma.budgets.findMany({ where: { workspace_id: wsId }, orderBy: [{ period_start: 'desc' }, { id: 'desc' }] });
   res.json({ budgets: rows.map(shape) });
 }
 
 export async function create(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'keuangan.manage')) return void deny(res);
   const wsId = req.user!.workspace_id!;
   const amount = money(req.body?.amount);
   const periodStart = date10(req.body?.periodStart);
@@ -52,7 +54,7 @@ export async function create(req: AuthRequest, res: Response): Promise<void> {
 }
 
 export async function update(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'keuangan.manage')) return void deny(res);
   const wsId = req.user!.workspace_id!;
   const id = parseId(req.params.id);
   if (!id) { res.status(404).json({ message: 'Anggaran tidak ditemukan.' }); return; }
@@ -92,7 +94,7 @@ export async function update(req: AuthRequest, res: Response): Promise<void> {
 }
 
 export async function remove(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'keuangan.manage')) return void deny(res);
   const wsId = req.user!.workspace_id!;
   const id = parseId(req.params.id);
   if (!id) { res.status(404).json({ message: 'Anggaran tidak ditemukan.' }); return; }

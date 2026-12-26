@@ -4,9 +4,10 @@ import { AuthRequest } from '../types';
 import { isStr, parseId } from '../validation';
 import { requirePlan } from '../services/workspacePlan';
 import { logIntegration } from '../services/integrationLog';
+import { hasPermission } from '../services/authz';
 
-const isAdmin = (u: AuthRequest['user']) => !!u && (u.role === 'owner' || u.role === 'admin' || u.role === 'superadmin');
-const deny = (res: Response) => res.status(403).json({ message: 'Hanya pemilik atau admin yang boleh mengelola webhook.' });
+const deny = (res: Response) => res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin mengelola webhook.' });
+const denyRead = (res: Response) => res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin melihat integrasi.' });
 
 /** Tolak alamat lokal/privat agar server tidak dipakai memindai jaringan internal (SSRF). */
 function safeUrl(raw: unknown): string | null {
@@ -38,12 +39,13 @@ const shapeEndpoint = (r: any) => ({
 export async function list(req: AuthRequest, res: Response): Promise<void> {
   const wsId = req.user?.workspace_id;
   if (!wsId) { res.status(400).json({ message: 'Workspace tidak ditemukan.' }); return; }
+  if (!hasPermission(req.user, 'integrasi.view')) return void denyRead(res);
   const rows = await prisma.webhook_endpoints.findMany({ where: { workspace_id: wsId }, orderBy: { id: 'desc' } });
   res.json({ endpoints: rows.map(shapeEndpoint) });
 }
 
 export async function create(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'integrasi.manage')) return void deny(res);
   const wsId = req.user!.workspace_id!;
   if (!(await requirePlan(res, wsId, 'bisnis', 'Webhook integrasi'))) return;
 
@@ -56,7 +58,7 @@ export async function create(req: AuthRequest, res: Response): Promise<void> {
 }
 
 export async function update(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'integrasi.manage')) return void deny(res);
   const wsId = req.user!.workspace_id!;
   const id = parseId(req.params.id);
   if (!id) { res.status(404).json({ message: 'Webhook tidak ditemukan.' }); return; }
@@ -77,7 +79,7 @@ export async function update(req: AuthRequest, res: Response): Promise<void> {
 }
 
 export async function remove(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'integrasi.manage')) return void deny(res);
   const wsId = req.user!.workspace_id!;
   const id = parseId(req.params.id);
   if (!id) { res.status(404).json({ message: 'Webhook tidak ditemukan.' }); return; }
@@ -90,6 +92,7 @@ export async function remove(req: AuthRequest, res: Response): Promise<void> {
 export async function deliveries(req: AuthRequest, res: Response): Promise<void> {
   const wsId = req.user?.workspace_id;
   if (!wsId) { res.status(400).json({ message: 'Workspace tidak ditemukan.' }); return; }
+  if (!hasPermission(req.user, 'integrasi.view')) return void denyRead(res);
   const id = parseId(req.params.id);
   if (!id) { res.status(404).json({ message: 'Webhook tidak ditemukan.' }); return; }
   const endpoint = await prisma.webhook_endpoints.findFirst({ where: { id, workspace_id: wsId } });
@@ -107,7 +110,10 @@ export async function deliveries(req: AuthRequest, res: Response): Promise<void>
 
 /** Kirim payload uji ke endpoint tersimpan dan catat hasilnya. */
 export async function test(req: AuthRequest, res: Response): Promise<void> {
-  if (!isAdmin(req.user)) return void deny(res);
+  if (!hasPermission(req.user, 'integrasi.send')) {
+    res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin mengirim webhook.' });
+    return;
+  }
   const wsId = req.user!.workspace_id!;
   if (!(await requirePlan(res, wsId, 'bisnis', 'Webhook integrasi'))) return;
   const id = parseId(req.params.id);

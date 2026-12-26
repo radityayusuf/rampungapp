@@ -6,7 +6,9 @@ import { Field, PageHeader, Pill } from '../components/ui';
 import { confirmDialog } from '../components/Confirm';
 /** Kelola grup proyek (space) yang tampil di sidebar. */
 export const SpacesPage: React.FC = () => {
-  const { spaces, projects, canManage, createSpace, updateSpace, deleteSpace } = useApp();
+  const { spaces, projects, can, createSpace, updateSpace, deleteSpace } = useApp();
+  const canManage = can('proyek.manage');
+  const canDelete = can('proyek.delete');
   const [name, setName] = useState('');
   const [editId, setEditId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -32,7 +34,7 @@ export const SpacesPage: React.FC = () => {
             <div className="min-w-[240px] flex-1"><Field label="Nama space baru" htmlFor="sp-name"><input id="sp-name" className="input input-sm h-11" maxLength={150} required placeholder="Contoh: Klien Retail" value={name} onChange={(e) => setName(e.target.value)} /></Field></div>
             <button type="submit" className="btn btn-primary" disabled={!name.trim()}><FolderPlus size={15} />Tambah space</button>
           </form>
-        ) : <span className="text-[13px] text-arang-muted">Hanya pemilik atau admin yang dapat mengubah space.</span>}
+        ) : <span className="text-[13px] text-arang-muted">Peran Anda tidak memiliki izin mengelola space.</span>}
       </section>
 
       <section className="card flex flex-col p-5">
@@ -56,7 +58,7 @@ export const SpacesPage: React.FC = () => {
                     <Pill bg="#ECEEEA" fg="#3D4750" className="font-bold">{count} proyek</Pill>
                     {canManage && <span className="flex gap-1">
                       <button type="button" aria-label={`Ubah space ${s.name}`} className="btn-icon" onClick={async () => { setEditId(s.id); setEditName(s.name); }}><Pencil size={14} /></button>
-                      <button type="button" aria-label={`Hapus space ${s.name}`} className="btn-icon hover:text-danger" onClick={async () => await confirmDialog(`Hapus space "${s.name}"? ${count ? `${count} proyek akan pindah ke grup Lainnya.` : ''}`) && deleteSpace(s.id)}><Trash2 size={14} /></button>
+                      {canDelete && <button type="button" aria-label={`Hapus space ${s.name}`} className="btn-icon hover:text-danger" onClick={async () => await confirmDialog(`Hapus space "${s.name}"? ${count ? `${count} proyek akan pindah ke grup Lainnya.` : ''}`) && deleteSpace(s.id)}><Trash2 size={14} /></button>}
                     </span>}
                   </>
                 )}

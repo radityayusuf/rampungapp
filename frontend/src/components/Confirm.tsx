@@ -5,6 +5,17 @@ const EXIT_MS = 180;
 /** Konfirmasi otomatis ditutup (dianggap batal) bila dibiarkan beberapa detik. */
 const AUTO_CLOSE_MS = 4000;
 
+/** Menentukan label tombol konfirmasi dari pesan (kata pertama).
+ * Jika tidak ada parameter kedua, kata pertama pesan akan digunakan. */
+function getConfirmLabel(message: string): string {
+  const firstWord = message.trim().split(/\s+/)[0];
+  // Jika kata pertama sudah mirip dengan kata-kata aksi umum, gunakan 그대로.
+  // Jika tidak, kapitalisasi pertama huruf untuk konsistensi tampilan.
+  const commonLabels = ['Hapus', 'Batalkan', 'Tandai', 'Kembalikan', 'Selesaikan', 'Isi'];
+  if (commonLabels.includes(firstWord)) return firstWord;
+  return firstWord.charAt(0).toUpperCase() + firstWord.slice(1);
+}
+
 /** Isi toast konfirmasi dengan animasi masuk/keluar sendiri agar tidak menunggu timer react-hot-toast. */
 const ConfirmToast: React.FC<{ toastId: string; message: string; onResult: (v: boolean) => void }> = ({ toastId, message, onResult }) => {
   const [shown, setShown] = useState(false);
@@ -38,11 +49,7 @@ const ConfirmToast: React.FC<{ toastId: string; message: string; onResult: (v: b
   return (
     <div
       className="w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border border-line bg-white p-4 shadow-pop"
-      style={{
-        transition: `opacity ${EXIT_MS}ms ease, transform ${EXIT_MS}ms ease`,
-        opacity: visible ? 1 : 0,
-        transform: visible ? 'translateY(0) scale(1)' : 'translateY(10px) scale(0.97)',
-      }}
+      style={{ transition: `opacity ${EXIT_MS}ms ease, transform ${EXIT_MS}ms ease`, opacity: visible ? 1 : 0, transform: visible ? 'translateY(0) scale(1)' : 'translateY(10px) scale(0.97)' }}
       role="alertdialog"
       aria-label="Konfirmasi"
     >
@@ -50,7 +57,7 @@ const ConfirmToast: React.FC<{ toastId: string; message: string; onResult: (v: b
       <p className="mt-1.5 text-[13px] leading-relaxed text-arang-body">{message}</p>
       <div className="mt-4 flex justify-end gap-2">
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => close(false)}>Batal</button>
-        <button type="button" className="btn btn-sm bg-danger text-white hover:bg-danger/90" onClick={() => close(true)}>Hapus</button>
+        <button type="button" className="btn btn-sm bg-danger text-white hover:bg-danger/90" onClick={() => close(true)}>{getConfirmLabel(message)}</button>
       </div>
     </div>
   );
@@ -60,7 +67,7 @@ const ConfirmToast: React.FC<{ toastId: string; message: string; onResult: (v: b
 let active: { id: string; resolve: (v: boolean) => void } | null = null;
 
 /** Konfirmasi hapus/aksi sensitif via react-hot-toast (kanan bawah). */
-export function confirmDialog(message: string): Promise<boolean> {
+export function confirmDialog(message: string, confirmLabel?: string): Promise<boolean> {
   return new Promise((resolve) => {
     // Konfirmasi baru menggantikan yang lama (yang lama dianggap batal) agar tidak menumpuk.
     if (active) {

@@ -3,7 +3,9 @@ import crypto from 'crypto';
 import { prisma } from '../db';
 import { AuthRequest } from '../types';
 import { parseId } from '../validation';
-import { defaultMembership, effectiveRole, membershipOf } from '../services/membership';
+import { defaultMembership, membershipOf } from '../services/membership';
+import { resolveMemberAccess } from '../services/authz';
+import { bootstrapPlatformAdmin, isBootstrapEmail, isPlatformAdmin } from '../superadmin';
 
 export const IDLE_DAYS = 30;
 
@@ -56,7 +58,7 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
 
     // Workspace dipilih per permintaan (tiap tab bisa membuka workspace berbeda); tanpa header = workspace bawaan.
     const header = req.headers['x-workspace-id'];
-    let membership: { workspace_id: bigint; role: string } | null;
+    let membership: { workspace_id: bigint; role: string; role_id: bigint | null; project_scoped: boolean } | null;
     if (header !== undefined) {
       const wsId = parseId(Array.isArray(header) ? header[0] : header);
       membership = wsId === null ? null : await membershipOf(prisma, wsId, user.id);
@@ -85,15 +87,28 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
       select: { id: true, name: true, rev: true },
     });
 
+    // Bootstrap superadmin dari SUPERADMIN_EMAILS (hanya bila belum pernah punya baris platform_admins).
+    if (isBootstrapEmail(user.email, user.email_verified_at)) {
+      await bootstrapPlatformAdmin(user).catch(() => undefined);
+    }
+    const [access, isSuper] = await Promise.all([
+      resolveMemberAccess(membership),
+      isPlatformAdmin(user.id),
+    ]);
+
     req.user = {
       id: user.id,
       name: user.name,
       email: user.email,
       email_verified_at: user.email_verified_at,
-      is_superadmin: user.is_superadmin,
+      is_superadmin: isSuper,
       default_workspace_id: user.default_workspace_id,
       workspace_id: membership.workspace_id,
-      role: effectiveRole(user, membership.role),
+      role: access.key,
+      role_id: access.roleId,
+      role_name: access.name,
+      permissions: access.permissions,
+      project_scoped: membership.project_scoped === true,
       workspace,
     };
     req.tokenHash = hash;

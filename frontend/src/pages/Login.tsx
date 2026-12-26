@@ -28,7 +28,7 @@ export const Login: React.FC<{ mode: 'masuk' | 'daftar'; invite?: string }> = ({
   const [showPw, setShowPw] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const [inv, setInv] = useState<{ email: string; workspace_name: string; has_account: boolean } | null>(null);
+  const [inv, setInv] = useState<{ email: string; workspace_name: string; has_account: boolean; project_name?: string | null; project_role_name?: string | null } | null>(null);
   // Undangan untuk email yang sudah punya akun: cukup masuk, lalu undangan diterima otomatis.
   const signup = invite ? !inv?.has_account : mode === 'daftar';
   const joinExisting = !!invite && !!inv?.has_account;
@@ -158,6 +158,13 @@ export const Login: React.FC<{ mode: 'masuk' | 'daftar'; invite?: string }> = ({
     setBusy(true);
     try {
       const u = signup ? await registerServer(name.trim(), email, pw, invite) : await loginServer(email, pw);
+      if (invite) {
+        // Akun yang sudah ada belum otomatis menjadi anggota workspace pengundang: terima undangannya sekarang.
+        if (!signup) await acceptInvite(invite);
+        notify('Selamat bergabung', `Anda kini anggota workspace yang mengundang.`, 'success');
+        go(href.beranda);
+        return;
+      }
       notify(signup ? 'Akun berhasil dibuat' : 'Berhasil masuk', `Selamat datang, ${u.name || email}!`, 'success');
       // Superadmin langsung ke panelnya; pengguna lain ke workspace.
       go(u.is_superadmin && !invite ? href.admin() : href.beranda);
@@ -236,7 +243,10 @@ export const Login: React.FC<{ mode: 'masuk' | 'daftar'; invite?: string }> = ({
                 {invite ? (inv ? `Gabung ke ${inv.workspace_name}` : 'Gabung ke tim') : signup ? 'Buat akun Rampung' : 'Selamat datang kembali'}
               </h2>
               {invite ? (
-                <span className="text-[15px] text-arang-muted">{joinExisting ? 'Email ini sudah punya akun Rampung. Masuk untuk bergabung; workspace Anda yang lain tetap ada.' : 'Anda diundang bergabung. Pilih Google atau buat kata sandi.'}</span>
+                <span className="text-[15px] text-arang-muted">
+                  {joinExisting ? 'Email ini sudah punya akun Rampung. Masuk untuk bergabung; workspace Anda yang lain tetap ada.' : 'Anda diundang bergabung. Pilih Google atau buat kata sandi.'}
+                  {inv?.project_name && <> Proyek: <strong>{inv.project_name}</strong>{inv.project_role_name ? ` (${inv.project_role_name})` : ''}.</>}
+                </span>
               ) : (
                 <span className="text-[15px] text-arang-muted">
                   {signup ? `Gratis untuk tim sampai ${limitText(planOf(catalog, 'gratis')?.limits.members ?? null)} orang. Sudah punya akun?` : 'Masuk untuk melanjutkan pekerjaan tim. Belum punya akun?'}{' '}

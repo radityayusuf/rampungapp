@@ -1,6 +1,107 @@
-import type { DealStage, ModuleKey, Plan, Priority, TaskStatus } from '../types';
+import type { AutomationAction, AutomationTrigger, DealStage, IssueType, ModuleKey, Plan, Priority, SprintStatus, Swimlane, TaskStatus, VersionStatus } from '../types';
 
 export const STATUS_ORDER: TaskStatus[] = ['todo', 'in_progress', 'review', 'done'];
+
+export const ISSUE_TYPE_ORDER: IssueType[] = ['task', 'story', 'bug', 'epic'];
+
+export const ISSUE_TYPE: Record<IssueType, { label: string; fg: string; bg: string }> = {
+  task: { label: 'Tugas', fg: '#0B5F54', bg: '#E3F3F0' },
+  story: { label: 'Cerita', fg: '#1D5FA8', bg: '#E6EFFA' },
+  bug: { label: 'Bug', fg: '#B42318', bg: '#FDECEA' },
+  epic: { label: 'Epic', fg: '#5B3AA8', bg: '#F0EBFB' },
+};
+
+export const SPRINT_STATUS: Record<SprintStatus, { label: string; fg: string; bg: string }> = {
+  planned: { label: 'Direncanakan', fg: '#5B6670', bg: '#ECEEEA' },
+  active: { label: 'Aktif', fg: '#0B5F54', bg: '#E3F3F0' },
+  completed: { label: 'Selesai', fg: '#1D5FA8', bg: '#E6EFFA' },
+};
+
+export const SWIMLANES: { key: Swimlane; label: string }[] = [
+  { key: 'none', label: 'Tanpa swimlane' },
+  { key: 'assignee', label: 'Penanggung jawab' },
+  { key: 'priority', label: 'Prioritas' },
+  { key: 'epic', label: 'Epic' },
+  { key: 'label', label: 'Label' },
+];
+
+export const VERSION_STATUS: Record<VersionStatus, { label: string; fg: string; bg: string }> = {
+  unreleased: { label: 'Belum rilis', fg: '#5B6670', bg: '#ECEEEA' },
+  released: { label: 'Sudah rilis', fg: '#0B5F54', bg: '#E3F3F0' },
+  archived: { label: 'Diarsipkan', fg: '#6B4A00', bg: '#FDF3DC' },
+};
+
+export const VERSION_STATUS_ORDER: VersionStatus[] = ['unreleased', 'released', 'archived'];
+
+export const AUTOMATION_TRIGGERS: AutomationTrigger[] = [
+  'status_changed', 'task_created', 'due_soon', 'priority_changed', 'assignee_changed', 'comment_added', 'sprint_completed',
+];
+
+export const AUTOMATION_TRIGGER_LABEL: Record<AutomationTrigger, string> = {
+  status_changed: 'Status berubah',
+  task_created: 'Tugas dibuat',
+  due_soon: 'Tenggat besok',
+  priority_changed: 'Prioritas berubah',
+  assignee_changed: 'Penanggung jawab berubah',
+  comment_added: 'Komentar ditambahkan',
+  sprint_completed: 'Sprint diselesaikan',
+};
+
+export const AUTOMATION_ACTIONS: AutomationAction[] = [
+  'notify_assignee', 'notify_whatsapp', 'notify_client', 'set_priority_high', 'set_priority', 'set_status',
+];
+
+export const AUTOMATION_ACTION_LABEL: Record<AutomationAction, string> = {
+  notify_assignee: 'kabari penanggung jawab',
+  notify_whatsapp: 'kirim pengingat WhatsApp',
+  notify_client: 'kabari klien lewat WhatsApp',
+  set_priority_high: 'naikkan prioritas ke Tinggi',
+  set_priority: 'atur prioritas',
+  set_status: 'atur status',
+};
+
+export const automationTriggerText = (t: AutomationTrigger, v?: TaskStatus): string =>
+  t === 'status_changed'
+    ? `Status berubah${v ? ` ke ${STATUS[v].label}` : ''}`
+    : AUTOMATION_TRIGGER_LABEL[t];
+
+export const automationActionText = (a: AutomationAction, v?: string): string => {
+  if (a === 'set_priority' && v && v in PRIORITY) return `atur prioritas ke ${PRIORITY[v as Priority].label}`;
+  if (a === 'set_status' && v && v in STATUS) return `atur status ke ${STATUS[v as TaskStatus].label}`;
+  return AUTOMATION_ACTION_LABEL[a];
+};
+
+/** Nama bidang untuk riwayat aktivitas terstruktur. */
+export const FIELD_LABEL: Record<string, string> = {
+  status: 'Status',
+  priority: 'Prioritas',
+  assigneeId: 'Penanggung jawab',
+  dueDate: 'Tenggat',
+  startDate: 'Tanggal mulai',
+  type: 'Jenis tiket',
+  epicId: 'Epic',
+  sprintId: 'Sprint',
+  projectId: 'Proyek',
+  label: 'Label',
+  isMilestone: 'Milestone',
+  estimatedHours: 'Estimasi',
+  storyPoints: 'Story point',
+  componentId: 'Komponen',
+  fixVersionId: 'Versi rilis',
+  title: 'Judul',
+  description: 'Deskripsi',
+};
+export const fieldLabel = (field: string): string => FIELD_LABEL[field] ?? field;
+/** Teks nilai bidang apa adanya; pemanggil dapat memperkaya id menjadi nama. */
+export const fieldValueText = (field: string, value: unknown): string => {
+  if (value === null || value === undefined || value === '') return '—';
+  if (field === 'status') return STATUS[value as TaskStatus]?.label ?? String(value);
+  if (field === 'priority') return PRIORITY[value as Priority]?.label ?? String(value);
+  if (field === 'type') return ISSUE_TYPE[value as IssueType]?.label ?? String(value);
+  if (field === 'isMilestone') return value ? 'Ya' : 'Tidak';
+  if (field === 'storyPoints') return value === null || value === undefined || value === '' ? '—' : `${String(value)} SP`;
+  return String(value);
+};
 
 export const STATUS: Record<TaskStatus, { label: string; dot: string; bg: string; fg: string; bar: string }> = {
   todo: { label: 'Ide', dot: '#9AA39C', bg: '#ECEEEA', fg: '#3D4750', bar: '#9AA39C' },

@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db';
-import { app, auth, pull, push, resetDb, signUp, task, team, useDefaultPlan, findByRidAny } from './helpers';
+import { app, auth, pull, push, resetDb, signUp, task, team, teamWithAdmin, useDefaultPlan, findByRidAny } from './helpers';
 
 beforeEach(async () => {
   await resetDb();
@@ -38,7 +38,7 @@ describe('hak anggota: tugas', () => {
     const t = (extra: Record<string, unknown>, id = 't1') => [{ c: 'tasks', id, data: { id, title: 'Asli', projectId: 'p1', createdBy: owner.me, ...extra } }];
 
     await push(member.token, t({ createdBy: member.me })).expect(403); // mengaku pembuat
-    await push(member.token, t({ createdBy: undefined })).expect(403);
+    await push(member.token, t({ createdBy: undefined })).expect(200); // tanpa createdBy = pembuat lama dipertahankan
     await push(member.token, t({ id: 'lain' })).expect(403); // id diganti
     await push(member.token, t({ title: '' })).expect(403); // dikosongkan
     await push(member.token, t({ projectId: 'tidak-ada' })).expect(403); // disembunyikan
@@ -50,10 +50,12 @@ describe('hak anggota: tugas', () => {
     await push(member.token, t({ projectId: 'p2' })).expect(200); // pindah ke proyek yang ada tetap boleh
   });
 
-  it('tugas baru wajib atas nama sendiri; tugas yang sudah dihapus admin tidak bisa dihidupkan lagi', async () => {
+  it('tugas baru tidak bisa mengaku dibuat orang lain; tugas yang sudah dihapus admin tidak bisa dihidupkan lagi', async () => {
     const { owner, member } = await team();
     await push(member.token, [task('t1', 'X', { createdBy: owner.me })]).expect(403);
-    await push(member.token, [task('t1')]).expect(403);
+    // Tanpa createdBy, tugas baru otomatis atas nama pembuatnya sendiri.
+    await push(member.token, [task('t1')]).expect(200);
+    expect((await cols(owner.token)).tasks).toMatchObject([{ id: 't1', createdBy: member.me }]);
     await push(owner.token, [task('t2', 'X', { createdBy: owner.me })]).expect(200);
     await push(owner.token, del('tasks', 't2')).expect(200);
     await push(member.token, [task('t2', 'X lama', { createdBy: owner.me })]).expect(403);
@@ -73,20 +75,32 @@ describe('hak anggota: komentar, space, klien, deal', () => {
     expect((await cols(owner.token)).comments).toMatchObject([{ id: 'c1', userId: owner.me, content: 'Asli' }]);
   });
 
-  it.each([
-    ['spaces', { id: 's1', name: 'Umum' }, { name: '' }],
-    ['clients', { id: 'cl1', company: 'PT A' }, { company: ' ' }],
-    ['deals', { id: 'd1', clientId: 'cl1', need: 'Web' }, { clientId: '' }],
-  ])('%s: boleh membuat & mengubah, tidak boleh menghapus atau mengosongkan', async (c, data, empty) => {
+  it('spaces: anggota boleh membuat & mengubah (proyek.manage), tidak boleh menghapus atau mengosongkan', async () => {
     const { owner, member } = await team();
-    await push(member.token, rec(c, data)).expect(200);
-    await push(member.token, rec(c, { ...data, note: 'ubah' })).expect(200);
-    await push(member.token, del(c, data.id)).expect(403);
-    await push(member.token, rec(c, { ...data, ...empty })).expect(403);
-    await push(member.token, [{ c, id: data.id, data: { ...data, id: 'lain' } }]).expect(403);
-    await push(member.token, rec(c, { ...data, id: data.id.toUpperCase() })).expect(403);
-    expect((await cols(owner.token))[c]).toMatchObject([{ id: data.id }]);
-    await push(owner.token, del(c, data.id)).expect(200);
+    const data = { id: 's1', name: 'Umum' };
+    await push(member.token, rec('spaces', data)).expect(200);
+    await push(member.token, rec('spaces', { ...data, description: 'ubah' })).expect(200);
+    await push(member.token, del('spaces', data.id)).expect(403);
+    await push(member.token, rec('spaces', { ...data, name: '' })).expect(403);
+    await push(member.token, [{ c: 'spaces', id: data.id, data: { ...data, id: 'lain' } }]).expect(403);
+    expect((await cols(owner.token)).spaces).toMatchObject([{ id: data.id }]);
+    await push(owner.token, del('spaces', data.id)).expect(200);
+  });
+
+  it('CRM (klien & deal): anggota tanpa izin CRM ditolak; admin boleh membuat, mengubah, dan menghapus', async () => {
+    const { owner, member, admin } = await teamWithAdmin();
+    const cl = { id: 'cl1', company: 'PT A' };
+    const dl = { id: 'd1', clientId: 'cl1', need: 'Web' };
+    await push(member.token, rec('clients', cl)).expect(403);
+    await push(owner.token, rec('clients', cl)).expect(200);
+    await push(member.token, rec('deals', dl)).expect(403);
+    await push(admin.token, rec('deals', dl)).expect(200);
+    await push(admin.token, rec('clients', { ...cl, company: ' ' })).expect(403); // kosongkan nama ditolak
+    await push(admin.token, rec('deals', { ...dl, clientId: '' })).expect(403);
+    expect((await cols(member.token)).clients).toEqual([]);
+    expect((await cols(member.token)).deals).toEqual([]);
+    await push(admin.token, [...del('deals', 'd1'), ...del('clients', 'cl1')]).expect(200);
+    expect((await cols(owner.token)).clients).toEqual([]);
   });
 });
 
@@ -165,13 +179,14 @@ describe('hak anggota: keuangan & cuti tidak bocor', () => {
     expect(again.collections.invoices).toEqual([]);
   });
 
-  it('cuti: milik sendiri lengkap; milik rekan hanya yang disetujui, tanpa jenis dan alasan', async () => {
+  it('cuti: anggota hanya melihat cutinya sendiri; atasan melihat semua', async () => {
     const { owner, member } = await team();
     const base = { startDate: '2026-11-01', endDate: '2026-11-02' };
     const lv = (id: string, userId: string, status: string) => ({ id, userId, status, type: 'sakit', reason: 'RAHASIA', ...base });
     await push(owner.token, [...rec('leaves', lv('l1', owner.me, 'approved')), ...rec('leaves', lv('l2', owner.me, 'pending')), ...rec('leaves', lv('l3', owner.me, 'rejected'))]).expect(200);
     await push(member.token, rec('leaves', lv('l4', member.me, 'pending'))).expect(200);
-    expect((await cols(member.token)).leaves).toEqual([{ id: 'l1', userId: owner.me, status: 'approved', ...base }, lv('l4', member.me, 'pending')]);
+    // Anggota (sdm.view tanpa sdm.manage/cuti.approve) tidak menerima cuti rekan kerja.
+    expect((await cols(member.token)).leaves).toEqual([lv('l4', member.me, 'pending')]);
     expect((await cols(owner.token)).leaves).toHaveLength(4);
 
     // Persetujuan dari layar yang datanya belum lengkap tidak menghapus alasan.

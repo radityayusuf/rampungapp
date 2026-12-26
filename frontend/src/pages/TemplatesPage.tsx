@@ -18,9 +18,9 @@ const toDraft = (t: ApiProjectTemplate): DraftTask[] => t.tasks.map((x) => ({
 
 /** Template proyek workspace: daftar tugas yang dipakai saat membuat proyek baru. */
 export const TemplatesPage: React.FC = () => {
-  const { me, mode, notify } = useApp();
+  const { mode, notify, can } = useApp();
   const server = mode === 'server';
-  const canManage = me.role === 'owner' || me.role === 'admin' || me.role === 'superadmin';
+  const canManage = can('template.manage');
 
   const [rows, setRows] = useState<ApiProjectTemplate[]>([]);
   const [open, setOpen] = useState(false);
@@ -72,7 +72,7 @@ export const TemplatesPage: React.FC = () => {
           <span className="text-[13px] text-arang-muted">Template muncul di pilihan saat membuat proyek baru dan mengisi tugas awal secara otomatis.</span>
         </div>
         {!server ? <Empty title="Butuh akun server" text="Template proyek tersedia setelah masuk dengan akun." /> : !rows.length ? (
-          <Empty title="Belum ada template" text={canManage ? 'Buat template agar proyek baru langsung punya daftar tugas.' : 'Template belum dibuat oleh pemilik/admin.'} />
+          <Empty title="Belum ada template" text={canManage ? 'Buat template agar proyek baru langsung punya daftar tugas.' : 'Template belum dibuat pengelola workspace.'} />
         ) : (
           <div className="flex flex-col">
             {rows.map((t) => (

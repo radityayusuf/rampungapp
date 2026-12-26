@@ -80,9 +80,23 @@ cd backend-node && npm run check:integrations
 
 ### Berjalan penuh tanpa konfigurasi tambahan
 - Akun (daftar/masuk/keluar, token per perangkat, sesi kedaluwarsa 30 hari tidak dipakai), lupa & atur ulang kata sandi.
-- Tim: undangan, peran pemilik/admin/anggota (ditegakkan di server), keluarkan anggota, token API pribadi.
-- Proyek & tugas: Kanban, List, Kalender, Timeline, Tabel, Docs, subtask, komentar & @mention, dependensi, template,
+- Tim: undangan, peran workspace bawaan (Pemilik, Pengelola, Anggota, Keuangan, Klien) + peran kustom, token API pribadi. Istilah UI memakai **Pemilik** dan **Pengelola**; kunci API tetap `owner`/`admin`.
+- **RBAC granular per workspace:** Pemilik dapat membuat/mengubah peran dan mengatur akses tiap halaman (Tidak akses / Lihat / Kelola) plus aksi lanjutan di **Anggota → Peran & akses**; izin ditegakkan server dan berlaku langsung tanpa login ulang. Peran Pemilik terkunci; peran bawaan bisa dikembalikan ke pengaturan awal. Batas "hanya proyek yang ditugaskan" (`proyek.scope_assigned`) tersedia sebagai opsi per peran.
+- **Peran tingkat proyek:** tiap proyek punya anggota berperan **Manajer / Anggota / Penonton** di **Pengaturan proyek → Anggota proyek**. Izin workspace tetap menjadi plafon; Penonton hanya baca (tidak bisa membuat/mengubah tugas, komentar, atau proyek), Anggota mengerjakan tugas/komentar tanpa mengubah proyek/anggota, Manajer mengelola proyek dan anggota (butuh izin `proyek.manage_members`). Pembuat proyek dan Pemilik workspace selalu Manajer; minimal satu Manajer per proyek. Pengguna yang bukan anggota proyek tetap mengikuti izin workspace seperti sebelumnya.
+- **Administrator Sistem (superadmin)** adalah grant terpisah di tabel `platform_admins` (dikelola di Panel Superadmin → Pengguna → Administrator Sistem), bukan peran workspace. Semua perubahan peran/izin/keanggotaan/paket/pembayaran tercatat di `audit_events`.
+- Proyek & tugas: Kanban, List, Backlog, Kalender, Timeline, Tabel, Docs, subtask, komentar & @mention, dependensi, template,
   otomasi jika–maka, burndown, ringkasan proyek (dihitung server dari data nyata), ekspor CSV & kalender `.ics`.
+- **Perencanaan papan (opsional per proyek):** jenis tiket Tugas/Cerita/Bug/Epic dengan **hierarki Epic multi-level**
+  (Epic induk dapat memiliki Epic anak/cucu), **Sprint & Backlog** (satu sprint aktif per proyek; menyelesaikan sprint
+  mengembalikan tugas belum rampung ke Backlog), **swimlane** (penanggung jawab/prioritas/Epic/label), **batas WIP** per
+  status yang ditegakkan server, **poin cerita**, **komponen** proyek (dengan penanggung jawab), dan **versi/rilis**
+  (belum rilis/rilis/arsip). Plus **filter tersimpan** (pribadi atau dibagikan) yang menyimpan mode **papan/daftar** dan
+  swimlane opsional, serta **aksi massal** pada Daftar/Tabel yang menghormati peran proyek. Alur status tetap
+  **Ide → Dikerjakan → Review → Rampung**. Riwayat aktivitas mencatat bidang, nilai lama, dan nilai baru untuk perubahan
+  penting (bukan setiap ketikan judul/deskripsi).
+- **Otomasi lebih kaya:** pemicu tugas dibuat, perubahan status/prioritas/penanggung jawab, jatuh tempo dekat, komentar
+  ditambahkan, dan sprint selesai; kondisi opsional per proyek/prioritas/jenis tiket; aksi beri tahu penanggung jawab/
+  WhatsApp/klien, atur prioritas tinggi/prioritas tertentu, dan atur status.
 - Sinkronisasi antar perangkat/anggota (rev atomik, polling 8 detik), portal klien publik baca-saja, unggah lampiran.
 - Modul Time Tracking, CRM, Keuangan (invoice, pengeluaran, tandai lunas manual), SDM, panel Administrator Sistem.
 
@@ -121,7 +135,7 @@ Nilai bawaan:
   menolak dengan alasan. Beralih paket membatalkan tagihan lama yang belum dibayar. Bukti hanya bisa dibuka pembeli dan Superadmin.
 - Perpanjangan paket yang sama ditambahkan ke akhir masa aktif; tidak diperpanjang otomatis; masa habis → kembali ke Gratis.
 - Pelanggaran batas ditolak server: anggota (402), proyek aktif (403), penyimpanan (402), fitur di atas paket (402).
-- Setelah naik paket, aktifkan modul di **Toko modul** (modul tidak dinyalakan otomatis).
+- Setelah naik paket, modul bisnis otomatis dipasang sesuai paket: Pro memasang 1 modul bisnis (Time Tracking) dan Bisnis/Enterprise memasang semua modul bisnis. Workspace yang sudah berbayar tetapi belum punya baris modul juga diperbaiki saat server mulai; modul tetap boleh dimatikan lewat **Toko modul**.
 
 ### Panel Superadmin (`#/admin`)
 Terpisah dari tampilan workspace. Superadmin yang login langsung diarahkan ke sini; tautan "Workspace pribadi" dan
@@ -139,11 +153,34 @@ menu akun → "Panel Superadmin" untuk berpindah.
 
 ### Belum ada
 - Pengiriman otomatis ke Slack/Discord saat tugas berubah (yang ada: uji kirim manual, khusus alamat webhook resmi).
-- Otomasi berjalan di browser pemicu; aksi WhatsApp hanya terkirim bila dipicu pemilik/admin.
+- Otomasi berjalan di browser pemicu; aksi WhatsApp hanya terkirim bila dipicu Pemilik/Pengelola.
+
+## Data Demo
+
+Untuk mengisi database pengembangan (`rampung`) dengan workspace demo lengkap yang aman dijalankan berulang kali:
+
+```bash
+cd backend-node
+npm run db:seed:demo
+```
+
+Script idempoten ini hanya membuat/memperbarui workspace **Studio Nusa Digital** (paket Pro, slug `studio-nusa-digital`)
+beserta akun demo; workspace lain tidak disentuh. Isinya mencakup dua proyek (NusaPOS dan Portal Warga) dengan Epic
+bertingkat, sprint selesai/aktif/terencana, Backlog, komponen, versi/rilis, filter tersimpan mode papan/daftar, dan aturan
+otomasi, serta tanggal relatif terhadap hari ini.
+
+| Email | Kata sandi | Peran |
+|---|---|---|
+| `demo@rampung.id` | `RampungDemo2026!` | Pemilik workspace |
+| `sari@rampung.id` | `RampungDemo2026!` | Pengelola workspace; Manajer proyek |
+| `budi@rampung.id` | `RampungDemo2026!` | Anggota workspace; Anggota proyek |
+| `rina@rampung.id` | `RampungDemo2026!` | Anggota workspace; Penonton di NusaPOS, Anggota di Portal Warga |
+
+Kata sandi dapat diganti lewat variabel lingkungan `DEMO_PASSWORD` saat menjalankan script.
 
 ## Pengujian
 
 ```bash
-cd backend-node && npm test     # 224 tes (memakai database terpisah rampung_test, dibuat otomatis)
+cd backend-node && npm test     # 309 tes (memakai database terpisah rampung_test, dibuat otomatis)
 cd frontend && npm test         # tes unit
 ```

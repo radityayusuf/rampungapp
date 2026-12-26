@@ -107,6 +107,18 @@ describe('satu akun, banyak workspace', () => {
     await api('post', `/api/workspaces/${a.workspaceId}/leave`, b.token).expect(404);
   });
 
+  it('keluar dari workspace ikut membersihkan keanggotaan proyek di workspace itu', async () => {
+    const { a, b } = await joined();
+    await push(a.token, [{ c: 'projects', id: 'p1', data: { id: 'p1', name: 'Proyek A' } }]).expect(200);
+    const t = (await api('post', '/api/invites', a.token).send({ email: await emailOf(b.id), role: 'member', projectId: 'p1', projectRole: 'viewer' }).expect(201)).body.token;
+    await api('post', '/api/invites/accept', b.token).send({ token: t }).expect(200);
+    const project = await prisma.projects.findFirst({ where: { workspace_id: BigInt(a.workspaceId), rid: 'p1' } });
+    expect(await prisma.project_members.count({ where: { project_id: project!.id, user_id: BigInt(b.id) } })).toBe(1);
+
+    await api('post', `/api/workspaces/${a.workspaceId}/leave`, b.token).expect(200);
+    expect(await prisma.project_members.count({ where: { project_id: project!.id, user_id: BigInt(b.id) } })).toBe(0);
+  });
+
   it('dikeluarkan dari satu-satunya workspace: mendapat workspace pribadi baru', async () => {
     const { owner, member } = await team();
     await api('delete', `/api/members/${member.id}`, owner.token).expect(200);

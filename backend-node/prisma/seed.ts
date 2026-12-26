@@ -26,17 +26,18 @@ async function main() {
         name: 'Administrator Sistem',
         email,
         password: await bcrypt.hash(password, 12),
-        is_superadmin: true,
         email_verified_at: new Date(),
         last_login_at: null,
       },
     });
-  } else {
-    admin = await prisma.users.update({
-      where: { id: admin.id },
-      data: { is_superadmin: true, email_verified_at: admin.email_verified_at ?? new Date() },
-    });
+  } else if (!admin.email_verified_at) {
+    admin = await prisma.users.update({ where: { id: admin.id }, data: { email_verified_at: new Date() } });
   }
+  await prisma.platform_admins.upsert({
+    where: { user_id: admin.id },
+    create: { user_id: admin.id, note: 'seeder' },
+    update: { revoked_at: null, note: 'seeder' },
+  });
 
   const membership = await primaryMembership(admin.id);
   if (!membership) {

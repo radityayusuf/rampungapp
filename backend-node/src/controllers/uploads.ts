@@ -7,6 +7,7 @@ import { prisma } from '../db';
 import { AuthRequest } from '../types';
 import { LIMITS, PLAN_LABEL, formatGb } from '../services/plans';
 import { planOf } from '../services/workspacePlan';
+import { hasPermission } from '../services/authz';
 
 const uploadDir = path.join(__dirname, '../../uploads');
 if (!fs.existsSync(uploadDir)) {
@@ -45,6 +46,10 @@ export async function uploadFile(req: AuthRequest, res: Response): Promise<void>
   const user = req.user;
   if (!user || !user.workspace_id) {
     res.status(401).json({ message: 'Sesi tidak valid.' });
+    return;
+  }
+  if (!hasPermission(user, 'proyek.manage')) {
+    res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin mengunggah lampiran.' });
     return;
   }
 

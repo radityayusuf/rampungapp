@@ -20,7 +20,7 @@ describe('anggota', () => {
     const res = await get('/api/members', owner.token).expect(200);
 
     expect(res.body.members).toHaveLength(2);
-    for (const m of res.body.members) expect(Object.keys(m).sort()).toEqual(['email', 'id', 'name', 'role']);
+    for (const m of res.body.members) expect(Object.keys(m).sort()).toEqual(['email', 'id', 'is_owner', 'name', 'role', 'role_id', 'role_name']);
   });
 
   it('hanya pemilik yang boleh mengubah peran; pemilik tidak bisa diubah; lintas workspace = 404', async () => {
@@ -123,9 +123,52 @@ describe('undangan', () => {
     const { owner } = await team();
     const t = (await post('/api/invites', owner.token, { email: 'baru@test.id', role: 'member' }).expect(201)).body.token;
     const res = await request(app).get(`/api/invites/${t}`).expect(200);
-    expect(Object.keys(res.body).sort()).toEqual(['email', 'has_account', 'role', 'workspace_name']);
+    expect(Object.keys(res.body).sort()).toEqual(['email', 'has_account', 'project_id', 'project_name', 'project_role', 'project_role_name', 'role', 'role_name', 'workspace_name']);
     expect(res.body.has_account).toBe(false);
+    expect(res.body.project_name).toBeNull();
     await request(app).get('/api/invites/tidakada').expect(404);
+  });
+
+  it('undangan membawa proyek dan peran proyek pilihan pengundang; bukan proyek pertama', async () => {
+    const owner = await signUp('Pemilik');
+    await request(app).post('/api/sync').set(auth(owner.token)).send({
+      changes: [
+        { c: 'projects', id: 'p1', data: { id: 'p1', name: 'Proyek Satu' } },
+        { c: 'projects', id: 'p2', data: { id: 'p2', name: 'Proyek Dua' } },
+        { c: 'tasks', id: 't1', data: { id: 't1', title: 'Rahasia Satu', projectId: 'p1' } },
+        { c: 'tasks', id: 't2', data: { id: 't2', title: 'Terbuka Dua', projectId: 'p2' } },
+      ],
+    }).expect(200);
+    await post('/api/invites', owner.token, { email: 'x@test.id', role: 'member', projectId: 'tidak-ada', projectRole: 'viewer' }).expect(422);
+    await post('/api/invites', owner.token, { email: 'x@test.id', role: 'member', projectId: 'p1', projectRole: 'owner' }).expect(422);
+    // Peran yang dibatasi ke proyek yang ditugaskan (Klien) wajib memilih proyek.
+    const noProject = await post('/api/invites', owner.token, { email: 'klien@test.id', role: 'viewer' }).expect(422);
+    expect(noProject.body.message).toContain('Pilih proyek');
+    await post('/api/invites', owner.token, { email: 'klien@test.id', role: 'viewer', projectId: 'p1', projectRole: 'viewer' }).expect(201);
+
+    const created = (await post('/api/invites', owner.token, { email: 'proyek@test.id', role: 'member', projectId: 'p2', projectRole: 'viewer' }).expect(201)).body;
+    expect(created).toMatchObject({ project_id: 'p2', project_name: 'Proyek Dua', project_role: 'viewer' });
+    const info = (await request(app).get(`/api/invites/${created.token}`).expect(200)).body;
+    expect(info).toMatchObject({ project_id: 'p2', project_name: 'Proyek Dua', project_role: 'viewer', project_role_name: 'Penonton' });
+    const pending = (await get('/api/invites', owner.token).expect(200)).body.invites;
+    expect(pending[0]).toMatchObject({ project_id: 'p2', project_name: 'Proyek Dua', project_role: 'viewer' });
+
+    const guest = await signUp('Tamu', { email: 'proyek@test.id', invite: created.token });
+    const projects = await prisma.projects.findMany({ where: { workspace_id: BigInt(owner.workspaceId) }, select: { id: true, rid: true } });
+    const p1 = projects.find((p) => p.rid === 'p1')!;
+    const p2 = projects.find((p) => p.rid === 'p2')!;
+    const row = await prisma.project_members.findUnique({ where: { project_id_user_id: { project_id: p2.id, user_id: BigInt(guest.id) } } });
+    expect(row?.role).toBe('viewer');
+    expect(await prisma.project_members.count({ where: { project_id: p1.id, user_id: BigInt(guest.id) } })).toBe(0);
+
+    // Diundang ke satu proyek: hanya proyek itu yang terlihat, proyek lain tidak ikut terbaca.
+    const seen = (await request(app).get('/api/sync').set(auth(guest.token)).expect(200)).body.collections;
+    expect(seen.projects.map((p: any) => p.id)).toEqual(['p2']);
+    expect(seen.tasks.map((t: any) => t.id)).toEqual(['t2']);
+    expect(JSON.stringify(seen)).not.toContain('Rahasia Satu');
+    await request(app).post('/api/sync').set(auth(guest.token)).send({
+      changes: [{ c: 'tasks', id: 't3', data: { id: 't3', title: 'Curang', projectId: 'p1' } }],
+    }).expect(403);
   });
 
   it('bergabung: email harus cocok dan undangan sekali pakai', async () => {

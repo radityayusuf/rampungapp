@@ -3,7 +3,7 @@ import type { AdminSection, ProjectView, Route } from '../types';
 
 const ADMIN_SECTIONS: AdminSection[] = ['ringkasan', 'workspace', 'pengguna', 'paket', 'pembayaran', 'pengaturan', 'sistem'];
 
-const VIEWS: ProjectView[] = ['kanban', 'list', 'kalender', 'timeline', 'tabel', 'docs'];
+const VIEWS: ProjectView[] = ['kanban', 'list', 'kalender', 'timeline', 'tabel', 'docs', 'backlog'];
 
 export function parseHash(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
@@ -44,7 +44,7 @@ export function parseHash(hash: string): Route {
     case 'pengaturan':
       return { page: 'pengaturan' };
     case 'anggota':
-      return { page: 'anggota' };
+      return { page: 'anggota', tab: b === 'peran' ? 'peran' : 'anggota' };
     case 'otomasi':
       return { page: 'otomasi' };
     case 'space':
@@ -91,6 +91,7 @@ export const href = {
   sdm: '#/sdm',
   pengaturan: '#/pengaturan',
   anggota: '#/anggota',
+  peran: '#/anggota/peran',
   otomasi: '#/otomasi',
   space: '#/space',
   template: '#/template',

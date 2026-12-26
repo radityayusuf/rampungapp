@@ -11,7 +11,8 @@ import { confirmDialog } from './Confirm';
  * Rampung tidak menampilkan kode QR karangan dan tidak melunasi invoice tanpa konfirmasi nyata.
  */
 export const InvoicePayment: React.FC<{ invoice: Invoice; total: number }> = ({ invoice, total }) => {
-  const { canManage, markInvoicePaid } = useApp();
+  const { can, markInvoicePaid } = useApp();
+  const canMarkPaid = can('keuangan.mark_paid') && can('keuangan.manage');
 
   if (invoice.status === 'paid') {
     return (
@@ -29,7 +30,7 @@ export const InvoicePayment: React.FC<{ invoice: Invoice; total: number }> = ({ 
   return (
     <div className="no-print flex flex-col gap-3 rounded-xl border border-line-soft bg-canvas p-3.5">
       <span className="text-[13px] text-arang-body">Terima pembayaran klien lewat transfer, QRIS toko Anda, atau tunai, lalu tandai lunas setelah dana masuk.</span>
-      {canManage && <div className="flex flex-wrap gap-2"><button type="button" className="btn btn-outline" onClick={confirm}>Tandai lunas (manual)</button></div>}
+      {canMarkPaid && <div className="flex flex-wrap gap-2"><button type="button" className="btn btn-outline" onClick={confirm}>Tandai lunas (manual)</button></div>}
     </div>
   );
 };
